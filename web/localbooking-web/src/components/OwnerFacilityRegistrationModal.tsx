@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { Facility } from '../types';
+import React, { useState, useRef } from 'react';
+import { Facility, CreateFacilityPayload } from '../types';
+import { createFacility } from '../services/api';
+import { uploadFileToStorage } from '../services/storage';
 import { 
   X, Building, MapPin, Car, Activity, Bike, FileText, CheckCircle, 
-  Clock, Upload, Shield, Key, Phone, DollarSign, Sparkles, Check
+  Clock, Upload, Shield, Key, Phone, DollarSign, Sparkles, Check, AlertCircle
 } from 'lucide-react';
 
 interface OwnerFacilityRegistrationModalProps {
@@ -74,10 +76,31 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
   const [deliveryFee, setDeliveryFee] = useState(150);
   const [fuelPolicy, setFuelPolicy] = useState<'SAME_TO_SAME' | 'FULL_TO_FULL'>('SAME_TO_SAME');
 
-  // Documents
+  // Documents & submission state
   const [documentName, setDocumentName] = useState('TwoWheeler_Rental_RTO_Permit.pdf');
+  const [documentUrl, setDocumentUrl] = useState<string | undefined>(undefined);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingDoc(true);
+    setSubmitError(null);
+    try {
+      const res = await uploadFileToStorage(file, 'facility-docs');
+      setDocumentName(res.fileName);
+      setDocumentUrl(res.publicUrl);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Document upload failed.');
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
 
   // Toggle model selection
   const toggleTwoWheelerModel = (model: string) => {
@@ -112,163 +135,100 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
     else setDocumentName('Commercial_Fleet_Rental_Permit.pdf');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitting(true);
+    setSubmitError(null);
 
-    // Features builder based on type
-    let computedFeatures: string[] = ['Verified Partner', 'Online Booking'];
-    let computedPhotos: string[] = [];
-    
-    if (facilityType === 'PARKING') {
-      computedFeatures = ['CCTV', 'Security Guard', '24 Hours', 'Land Verified', 'EV Charging Available'];
-      computedPhotos = ['https://images.unsplash.com/photo-1506521781263-d8422e82f27a?auto=format&fit=crop&w=800&q=80'];
-    } else if (facilityType === 'SPORTS') {
-      computedFeatures = ['FIFA Approved Turf', 'Night Floodlights', 'Locker Room', 'Dressing Area', 'Water & First-Aid'];
-      computedPhotos = ['https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=800&q=80'];
-    } else {
-      // RENTAL
-      if (rentalCategory === 'TWO_WHEELER') {
-        computedFeatures = [
-          '2-Wheeler Fleet',
-          twoWheelerHelmetsIncluded ? '2 Free Helmets' : 'Helmets On-Demand',
-          `${twoWheelerFreeKm} KM/Day Free`,
-          'Self Drive',
-          offersDelivery ? `Doorstep Delivery (₹${deliveryFee})` : 'Pickup at Hub',
-          'Instant UPI Deposit Refund'
-        ];
-        computedPhotos = ['https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=800&q=80'];
-      } else if (rentalCategory === 'FOUR_WHEELER') {
-        computedFeatures = [
-          '4-Wheeler Fleet',
-          fourWheelerWithDriver ? 'Self-Drive & With Driver' : 'Self-Drive Only',
-          fourWheelerFastag ? 'Fastag & AC Included' : 'AC Vehicles',
-          `${fourWheelerFreeKm} KM/Day Free`,
-          offersDelivery ? `Doorstep Delivery (₹${deliveryFee})` : 'Pickup at Hub',
-          'Commercial Insured'
-        ];
-        computedPhotos = ['https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&w=800&q=80'];
-      } else {
-        computedFeatures = [
-          '2W & 4W Full Fleet',
-          'Bikes, Scooters & Cars',
-          twoWheelerHelmetsIncluded ? 'Free Helmets' : 'Helmets Available',
-          fourWheelerWithDriver ? 'Chauffeur Option' : 'Self Drive',
-          'Doorstep Hotel Delivery',
-          'Instant UPI Settlement'
-        ];
-        computedPhotos = ['https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=800&q=80'];
+    const photoUrl =
+      facilityType === 'PARKING'
+        ? 'https://images.unsplash.com/photo-1506521781263-d8422e82f27a?auto=format&fit=crop&w=800&q=80'
+        : facilityType === 'SPORTS'
+        ? 'https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=800&q=80'
+        : rentalCategory === 'FOUR_WHEELER'
+        ? 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&w=800&q=80'
+        : 'https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=800&q=80';
+
+    const rentalPlans: CreateFacilityPayload['rentalPlans'] = [];
+    if (facilityType === 'RENTAL') {
+      if (rentalCategory === 'TWO_WHEELER' || rentalCategory === 'BOTH') {
+        rentalPlans.push({
+          name: `2-Wheeler Daily Plan (${twoWheelerSelectedModels.slice(0, 2).join(', ') || 'Bikes & Scooters'})`,
+          pricePerDay: Number(twoWheelerDailyRate),
+          pricePerHour: Number(twoWheelerHourlyRate),
+          securityDepositAmount: Number(twoWheelerDeposit),
+          freeKmPerDay: Number(twoWheelerFreeKm),
+          extraKmCharge: Number(twoWheelerExtraKmCharge),
+          helmetIncluded: twoWheelerHelmetsIncluded,
+          fuelPolicy,
+        });
+      }
+      if (rentalCategory === 'FOUR_WHEELER' || rentalCategory === 'BOTH') {
+        rentalPlans.push({
+          name: `4-Wheeler Daily Plan (${fourWheelerSelectedModels.slice(0, 2).join(', ') || 'Cars & SUVs'})`,
+          pricePerDay: Number(fourWheelerDailyRate),
+          pricePerHour: Number(fourWheelerHourlyRate),
+          securityDepositAmount: Number(fourWheelerDeposit),
+          freeKmPerDay: Number(fourWheelerFreeKm),
+          extraKmCharge: Number(fourWheelerExtraKmCharge),
+          helmetIncluded: false,
+          fuelPolicy,
+        });
       }
     }
 
-    const newFacility: Facility = {
-      facilityId: 'f-new-' + Math.random().toString(36).substring(7),
-      name: name || (
+    const payload: CreateFacilityPayload = {
+      facilityType,
+      name: name.trim() || (
         facilityType === 'PARKING' ? 'Aluva Station Private Parking' :
         facilityType === 'SPORTS' ? 'Kochi Sports Turf Arena' :
         rentalCategory === 'TWO_WHEELER' ? 'Kochi Royal Wheels (2-Wheeler Rentals)' :
         rentalCategory === 'FOUR_WHEELER' ? 'Kerala Self-Drive Cars (4-Wheeler Rentals)' :
         'Fort Kochi Wheels (Bike & Car Rentals)'
       ),
-      description: description || (
-        facilityType === 'RENTAL' 
+      description: description.trim() || (
+        facilityType === 'RENTAL'
           ? `Premium tourist and local vehicle rentals in ${district}. Verified vehicles with clean maintenance and roadside assistance.`
           : 'Private facility open for verified online customer bookings.'
       ),
-      address: address || 'Station Road, Aluva',
-      district: district,
+      address: address.trim() || 'Station Road, Aluva',
+      district,
       state: 'Kerala',
       postalCode: '683101',
       latitude: 10.1084,
       longitude: 76.3572,
-      landmark: landmark || (facilityType === 'RENTAL' ? 'Near Railway Station / Hub' : 'Near Railway Station'),
-      distanceKm: 0.5,
-      is24Hours: is24Hours,
+      landmark: landmark.trim() || 'Near Railway Station',
+      is24Hours,
       openingTime: '06:00',
       closingTime: '22:00',
-      facilityType: facilityType,
-      status: 'PENDING_REVIEW',
-      rating: 5.0,
-      reviewCount: 1,
-      photos: computedPhotos,
-      features: computedFeatures,
-      
-      // Rental specific settings
-      contactPhone: contactPhone,
-      upiVpa: upiVpa,
-      upiPayeeName: name || 'Kerala Rentals Hub',
-      acceptsDirectUpi: true,
-      acceptsCash: true,
-      offersDriver: rentalCategory === 'FOUR_WHEELER' || rentalCategory === 'BOTH' ? fourWheelerWithDriver : false,
-      offersDelivery: offersDelivery,
-      deliveryFeeFlat: deliveryFee,
-
+      photoUrl,
       parkingAreas: facilityType === 'PARKING' ? [
-        {
-          parkingAreaId: 'pa-new-1',
-          vehicleTypeId: 2,
-          vehicleTypeCode: 'CAR',
-          vehicleTypeName: 'Car Parking',
-          totalCapacity: Number(carCapacity),
-          availableCapacity: Number(carCapacity),
-          pricePerHour: Number(carPrice),
-          pricePerDay: Number(carPrice) * 7,
-          pricePerOvernight: Number(carPrice) * 8,
-          pricePerMonth: Number(carPrice) * 120
-        },
-        {
-          parkingAreaId: 'pa-new-2',
-          vehicleTypeId: 1,
-          vehicleTypeCode: 'TWO_WHEELER',
-          vehicleTypeName: 'Two Wheeler / Bike',
-          totalCapacity: Number(bikeCapacity),
-          availableCapacity: Number(bikeCapacity),
-          pricePerHour: Number(bikePrice),
-          pricePerDay: Number(bikePrice) * 8,
-          pricePerOvernight: Number(bikePrice) * 10,
-          pricePerMonth: Number(bikePrice) * 150
-        }
-      ] : [],
-
-      resources: facilityType === 'SPORTS' ? [
-        {
-          resourceId: 'res-new-1',
-          name: turfSport,
-          description: 'FIFA Pro Artificial Turf Ground with LED Floodlights.',
-          sportsTypeId: 1,
-          sportsTypeName: 'Football',
-          capacity: 14,
-          slotDurationMinutes: 60,
-          pricePerHour: turfHourlyPrice,
-          isAvailable: true
-        }
-      ] : facilityType === 'RENTAL' ? [
-        ...(rentalCategory === 'TWO_WHEELER' || rentalCategory === 'BOTH' ? [
-          {
-            resourceId: 'res-2w-1',
-            name: `2-Wheeler Fleet (${twoWheelerFleetSize} Bikes Available)`,
-            description: twoWheelerSelectedModels.join(', ') || 'Scooters & Geared Bikes',
-            capacity: twoWheelerFleetSize,
-            slotDurationMinutes: 1440,
-            pricePerHour: twoWheelerDailyRate,
-            isAvailable: true
-          }
-        ] : []),
-        ...(rentalCategory === 'FOUR_WHEELER' || rentalCategory === 'BOTH' ? [
-          {
-            resourceId: 'res-4w-1',
-            name: `4-Wheeler Fleet (${fourWheelerFleetSize} Cars Available)`,
-            description: fourWheelerSelectedModels.join(', ') || 'Hatchback, Sedan & SUVs',
-            capacity: fourWheelerFleetSize,
-            slotDurationMinutes: 1440,
-            pricePerHour: fourWheelerDailyRate,
-            isAvailable: true
-          }
-        ] : [])
-      ] : []
+        { vehicleTypeId: 2, totalCapacity: Number(carCapacity), pricePerHour: Number(carPrice) },
+        { vehicleTypeId: 1, totalCapacity: Number(bikeCapacity), pricePerHour: Number(bikePrice) },
+      ] : undefined,
+      sportsResourceName: facilityType === 'SPORTS' ? turfSport : undefined,
+      sportsTypeId: facilityType === 'SPORTS' ? 1 : undefined,
+      sportsPricePerHour: facilityType === 'SPORTS' ? Number(turfHourlyPrice) : undefined,
+      rentalCategory: facilityType === 'RENTAL' ? rentalCategory : undefined,
+      rentalPlans: facilityType === 'RENTAL' ? rentalPlans : undefined,
+      contactPhone: facilityType === 'RENTAL' ? contactPhone : undefined,
+      upiVpa: facilityType === 'RENTAL' ? upiVpa : undefined,
+      offersDriver: facilityType === 'RENTAL' && (rentalCategory === 'FOUR_WHEELER' || rentalCategory === 'BOTH') ? fourWheelerWithDriver : false,
+      offersDelivery: facilityType === 'RENTAL' ? offersDelivery : false,
+      deliveryFeeFlat: facilityType === 'RENTAL' && offersDelivery ? Number(deliveryFee) : 0,
+      documentName,
+      documentUrl,
     };
 
-    onFacilityCreated(newFacility);
-    onClose();
+    try {
+      const createdFacility = await createFacility(payload);
+      onFacilityCreated(createdFacility);
+      onClose();
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to register facility. Please verify you are logged in as an Owner.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const isRental = facilityType === 'RENTAL';
@@ -1022,19 +982,17 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
               </div>
             </div>
             
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={handleFileChange}
+              style={{ display: 'none' }}
+            />
             <button
               type="button"
-              onClick={() => {
-                if (isRental) {
-                  if (rentalCategory === 'TWO_WHEELER') setDocumentName('Verified_Kerala_2W_Rental_Permit_2026.pdf');
-                  else if (rentalCategory === 'FOUR_WHEELER') setDocumentName('Verified_Commercial_Cab_License_2026.pdf');
-                  else setDocumentName('Verified_Fleet_Permit_2026.pdf');
-                } else if (isSports) {
-                  setDocumentName('Sports_Turf_Lease_Contract_2026.pdf');
-                } else {
-                  setDocumentName('Verified_Ownership_TaxReceipt_2026.pdf');
-                }
-              }}
+              disabled={uploadingDoc}
+              onClick={() => fileInputRef.current?.click()}
               style={{ 
                 padding: '6px 12px', 
                 borderRadius: '8px', 
@@ -1044,19 +1002,27 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
                 color: isRental ? '#38bdf8' : isSports ? '#34d399' : '#fbbf24', 
                 fontSize: '0.7rem', 
                 fontWeight: 700, 
-                cursor: 'pointer', 
+                cursor: uploadingDoc ? 'wait' : 'pointer', 
                 display: 'flex', 
                 alignItems: 'center', 
                 gap: '4px' 
               }}
             >
-              <Upload size={12} /> Upload PDF
+              <Upload size={12} /> {uploadingDoc ? 'Uploading...' : 'Upload PDF / Image'}
             </button>
           </div>
+
+          {submitError && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.4)', color: '#fca5a5', fontSize: '0.78rem' }}>
+              <AlertCircle size={15} />
+              <span>{submitError}</span>
+            </div>
+          )}
 
           {/* Adaptive Submit Button */}
           <button
             type="submit"
+            disabled={submitting || uploadingDoc}
             style={{ 
               width: '100%', 
               padding: '12px', 
@@ -1064,7 +1030,8 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
               fontWeight: 800,
               borderRadius: '12px',
               border: 'none',
-              cursor: 'pointer',
+              cursor: submitting ? 'wait' : 'pointer',
+              opacity: submitting ? 0.7 : 1,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1084,7 +1051,9 @@ export const OwnerFacilityRegistrationModal: React.FC<OwnerFacilityRegistrationM
           >
             <Shield size={16} />
             <span>
-              {isRental 
+              {submitting
+                ? 'SUBMITTING TO SERVER...'
+                : isRental 
                 ? (rentalCategory === 'TWO_WHEELER' 
                     ? 'SUBMIT 2-WHEELER FLEET FOR ADMIN APPROVAL' 
                     : rentalCategory === 'FOUR_WHEELER'

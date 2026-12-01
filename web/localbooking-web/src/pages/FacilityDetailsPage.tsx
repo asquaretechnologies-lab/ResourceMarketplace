@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Facility, Booking } from '../types';
 import { createBooking } from '../services/api';
+import { CustomerRentalBookingView } from '../components/CustomerRentalBookingView';
+import { FacilityReviewsSection } from '../components/FacilityReviewsSection';
 import { MapPin, Star, Car, Activity, Clock, CheckCircle, ArrowLeft, CreditCard, Tag, AlertCircle } from 'lucide-react';
 
 interface FacilityDetailsPageProps {
@@ -14,6 +16,16 @@ export const FacilityDetailsPage: React.FC<FacilityDetailsPageProps> = ({
   onBack,
   onBookingConfirmed
 }) => {
+  if (facility.facilityType === 'RENTAL') {
+    return (
+      <CustomerRentalBookingView
+        facility={facility}
+        onBack={onBack}
+        onBookingConfirmed={onBookingConfirmed}
+      />
+    );
+  }
+
   const isParking = facility.facilityType === 'PARKING';
   
   const [selectedParkingAreaId, setSelectedParkingAreaId] = useState<string>(
@@ -153,6 +165,8 @@ export const FacilityDetailsPage: React.FC<FacilityDetailsPageProps> = ({
               </div>
             </div>
           </div>
+
+          <FacilityReviewsSection facilityId={facility.facilityId} />
 
         </div>
 

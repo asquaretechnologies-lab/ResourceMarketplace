@@ -21,6 +21,17 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponseDto> RegisterAsync(RegisterRequestDto request)
     {
+        // Prevent privilege escalation via public registration endpoint
+        if (request.UserType == UserType.ADMIN || request.UserType == UserType.STAFF)
+        {
+            return new AuthResponseDto(false, "Public registration is only permitted for CUSTOMER and OWNER accounts.", null, null, null);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
+        {
+            return new AuthResponseDto(false, "Password must be at least 6 characters long.", null, null, null);
+        }
+
         if (await _dbContext.Users.AnyAsync(u => u.Email == request.Email || u.Mobile == request.Mobile))
         {
             return new AuthResponseDto(false, "Email or Mobile number is already registered.", null, null, null);

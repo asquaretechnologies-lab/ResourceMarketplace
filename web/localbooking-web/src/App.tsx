@@ -17,6 +17,7 @@ function MainLayout() {
   const [selectedFacility, setSelectedFacility] = useState<Facility | null>(null);
   const [lastConfirmedBooking, setLastConfirmedBooking] = useState<Booking | null>(null);
   const [registeredFacilities, setRegisteredFacilities] = useState<Facility[]>([]);
+  const [ownerRefreshTick, setOwnerRefreshTick] = useState(0);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
 
   // Check URL param or keyboard shortcut for Admin secret access
@@ -64,7 +65,8 @@ function MainLayout() {
 
   const handleFacilityCreated = (facility: Facility) => {
     setRegisteredFacilities([facility, ...registeredFacilities]);
-    alert(`Facility "${facility.name}" registered successfully! Submitted to Admin queue for land verification.`);
+    setOwnerRefreshTick(t => t + 1);
+    alert(`Facility "${facility.name}" registered and saved to database! Submitted to Admin queue for verification.`);
   };
 
   return (
@@ -106,7 +108,7 @@ function MainLayout() {
 
           {/* FACILITY OWNER PORTAL VIEW */}
           {(currentView === 'owner' || user?.userType === 'OWNER') && user?.userType === 'OWNER' && (
-            <OwnerDashboardPage />
+            <OwnerDashboardPage refreshTrigger={ownerRefreshTick} />
           )}
 
           {/* PLATFORM ADMIN PORTAL VIEW */}

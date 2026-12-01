@@ -1,5 +1,16 @@
 import axios from 'axios';
-import { Facility, Booking, CheckInResult } from '../types';
+import {
+  Facility,
+  Booking,
+  CheckInResult,
+  AdminDashboardStats,
+  CreateFacilityPayload,
+  PublicRentalVehicle,
+  CustomerRentalBookingPayload,
+  FacilityReview,
+  UpiPaymentIntent,
+  AppNotification,
+} from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5168/api';
 
@@ -18,6 +29,62 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Clear stale/expired sessions on 401 responses from protected endpoints.
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      const url = error.config?.url || '';
+      const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/register');
+      if (!isAuthEndpoint && localStorage.getItem('localbooking_token')) {
+        localStorage.removeItem('localbooking_token');
+        localStorage.removeItem('localbooking_user');
+        window.dispatchEvent(new Event('localbooking:unauthorized'));
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+export const loginUser = async (emailOrMobile: string, password: string) => {
+  try {
+    const response = await api.post('/auth/login', { emailOrMobile, password });
+    return response.data as {
+      success: boolean;
+      message: string;
+      token?: string;
+      user?: any;
+    };
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const registerUser = async (payload: {
+  name: string;
+  email: string;
+  mobile: string;
+  password: string;
+  userType: 'CUSTOMER' | 'OWNER';
+}) => {
+  try {
+    // Backend enum: CUSTOMER = 0, OWNER = 1
+    const userTypeNum = payload.userType === 'OWNER' ? 1 : 0;
+    const response = await api.post('/auth/register', {
+      ...payload,
+      userType: userTypeNum,
+    });
+    return response.data as {
+      success: boolean;
+      message: string;
+      token?: string;
+      user?: any;
+    };
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
 
 /**
  * Mock data is ONLY allowed in local development when explicitly enabled
@@ -71,6 +138,70 @@ export const getFacilityById = async (id: string): Promise<Facility | null> =>
       const mock = getMockFacilities();
       return mock.find(f => f.facilityId === id) || mock[0];
     }
+  );
+
+export const createFacility = async (payload: CreateFacilityPayload): Promise<Facility> => {
+  try {
+    const response = await api.post('/facilities', payload);
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const getOwnerFacilities = async (): Promise<Facility[]> =>
+  withDevFallback(
+    async () => (await api.get('/facilities/owner')).data.data,
+    () => getMockFacilities()
+  );
+
+// =============================================================================
+// ADMIN PORTAL API
+// =============================================================================
+
+export const getAdminFacilities = async (): Promise<Facility[]> =>
+  withDevFallback(
+    async () => (await api.get('/admin/facilities')).data.data,
+    () => getMockFacilities()
+  );
+
+export const updateFacilityApproval = async (
+  facilityId: string,
+  status: 'APPROVED' | 'REJECTED' | 'PENDING_REVIEW',
+  remarks?: string
+): Promise<Facility> => {
+  try {
+    const response = await api.patch(`/admin/facilities/${facilityId}/approval`, { status, remarks });
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const updateGlobalCommission = async (commissionRate: number): Promise<number> => {
+  try {
+    const response = await api.patch('/admin/settings/commission', { commissionRate });
+    return response.data.data.commissionRate;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const getAdminStats = async (): Promise<AdminDashboardStats> =>
+  withDevFallback(
+    async () => (await api.get('/admin/stats')).data.data,
+    () => ({
+      totalFacilities: 4,
+      approvedFacilities: 3,
+      pendingFacilities: 1,
+      rejectedFacilities: 0,
+      totalGrossVolume: 148200,
+      totalPlatformCommission: 14820,
+      globalCommissionRate: 10.0,
+      totalUsers: 4,
+      customerCount: 1,
+      ownerCount: 2,
+    })
   );
 
 export const createBooking = async (bookingData: {
@@ -247,6 +378,171 @@ export const settleRental = async (bookingId: string, settlementData: any): Prom
 export const getDailyRentalReport = async (facilityId: string, date?: string): Promise<any> => {
   const response = await api.get('/owner/rentals/reports/daily', { params: { facilityId, date } });
   return response.data.data;
+};
+
+// =============================================================================
+// PUBLIC / CUSTOMER ONLINE RENTAL BOOKING API
+// =============================================================================
+
+export const getPublicFacilityVehicles = async (
+  facilityId: string,
+  params?: { startDateTime?: string; endDateTime?: string; wheelerType?: 'ALL' | '2W' | '4W' }
+): Promise<PublicRentalVehicle[]> =>
+  withDevFallback(
+    async () => (await api.get(`/rentals/facilities/${facilityId}/vehicles`, { params })).data.data,
+    () => [
+      {
+        vehicleId: 'demo-v-1',
+        facilityId,
+        vehicleModelId: 1,
+        make: 'Honda',
+        model: 'Activa 6G',
+        category: 'SCOOTER',
+        wheelerType: '2W',
+        transmission: 'AUTOMATIC',
+        fuelType: 'PETROL',
+        seats: 2,
+        engineCc: 110,
+        rentalPlanId: 'rp-1',
+        rentalPlanName: 'Scooter Daily Tourist Plan',
+        pricePerDay: 450,
+        pricePerHour: 60,
+        securityDepositAmount: 1000,
+        freeKmPerDay: 120,
+        extraKmCharge: 3,
+        helmetIncluded: true,
+        fuelPolicy: 'SAME_TO_SAME',
+        registrationNumber: 'KL 07 CB 1101',
+        color: 'Matte Grey',
+        year: 2024,
+        status: 'AVAILABLE',
+        isAvailableForDates: true,
+        photos: [],
+      },
+      {
+        vehicleId: 'demo-v-2',
+        facilityId,
+        vehicleModelId: 2,
+        make: 'Royal Enfield',
+        model: 'Classic 350',
+        category: 'BIKE',
+        wheelerType: '2W',
+        transmission: 'MANUAL',
+        fuelType: 'PETROL',
+        seats: 2,
+        engineCc: 349,
+        rentalPlanId: 'rp-2',
+        rentalPlanName: 'Royal Enfield Cruiser Plan',
+        pricePerDay: 950,
+        pricePerHour: 110,
+        securityDepositAmount: 2000,
+        freeKmPerDay: 200,
+        extraKmCharge: 5,
+        helmetIncluded: true,
+        fuelPolicy: 'SAME_TO_SAME',
+        registrationNumber: 'KL 07 CB 1902',
+        color: 'Stealth Black',
+        year: 2024,
+        status: 'AVAILABLE',
+        isAvailableForDates: true,
+        photos: [],
+      },
+      {
+        vehicleId: 'demo-v-3',
+        facilityId,
+        vehicleModelId: 5,
+        make: 'Mahindra',
+        model: 'Thar 4x4',
+        category: 'SUV',
+        wheelerType: '4W',
+        transmission: 'AUTOMATIC',
+        fuelType: 'DIESEL',
+        seats: 4,
+        engineCc: 2184,
+        rentalPlanId: 'rp-3',
+        rentalPlanName: 'Self-Drive SUV Adventure Plan',
+        pricePerDay: 3200,
+        pricePerHour: 350,
+        securityDepositAmount: 5000,
+        freeKmPerDay: 250,
+        extraKmCharge: 12,
+        helmetIncluded: false,
+        fuelPolicy: 'SAME_TO_SAME',
+        registrationNumber: 'KL 07 CE 9999',
+        color: 'Napoli Black',
+        year: 2024,
+        status: 'AVAILABLE',
+        isAvailableForDates: true,
+        photos: [],
+      },
+    ].filter(v => !params?.wheelerType || params.wheelerType === 'ALL' || v.wheelerType === params.wheelerType)
+  );
+
+export const createCustomerRentalBooking = async (
+  payload: CustomerRentalBookingPayload
+): Promise<Booking> => {
+  try {
+    const response = await api.post('/rentals/bookings', payload);
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+// =============================================================================
+// REVIEWS, UPI PAYMENTS & NOTIFICATIONS API (Phase 4)
+// =============================================================================
+
+export const getFacilityReviews = async (
+  facilityId: string
+): Promise<{ count: number; averageRating: number; data: FacilityReview[] }> =>
+  withDevFallback(
+    async () => {
+      const res = await api.get(`/reviews/facility/${facilityId}`);
+      return { count: res.data.count, averageRating: res.data.averageRating, data: res.data.data };
+    },
+    () => ({ count: 0, averageRating: 0, data: [] })
+  );
+
+export const createReview = async (payload: {
+  bookingId: string;
+  rating: number;
+  comment: string;
+}): Promise<FacilityReview> => {
+  try {
+    const response = await api.post('/reviews', payload);
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const getUpiIntent = async (bookingId: string): Promise<UpiPaymentIntent> => {
+  try {
+    const response = await api.get(`/payments/upi-intent/${bookingId}`);
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const confirmUpiPayment = async (bookingId: string, upiReference: string): Promise<any> => {
+  try {
+    const response = await api.post('/payments/confirm-upi', { bookingId, upiReference });
+    return response.data.data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error));
+  }
+};
+
+export const getMyNotifications = async (): Promise<AppNotification[]> =>
+  withDevFallback(
+    async () => (await api.get('/notifications/my')).data.data,
+    () => []
+  );
+
+export const markNotificationRead = async (notificationId: string): Promise<void> => {
+  await api.patch(`/notifications/${notificationId}/read`);
 };
 
 

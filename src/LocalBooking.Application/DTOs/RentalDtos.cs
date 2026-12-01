@@ -255,3 +255,50 @@ public record DailyRentalReportDto(
     decimal TotalDepositsRefunded,
     decimal TotalExtraChargesCollected
 );
+
+// ---------- Customer Online Rental Booking DTOs ----------
+
+public record PublicVehicleAvailabilityDto(
+    Guid VehicleId,
+    Guid FacilityId,
+    int VehicleModelId,
+    string Make,
+    string Model,
+    string Category,
+    string WheelerType, // "2W" or "4W"
+    string Transmission,
+    string FuelType,
+    int Seats,
+    int? EngineCc,
+    Guid RentalPlanId,
+    string RentalPlanName,
+    decimal PricePerDay,
+    decimal? PricePerHour,
+    decimal SecurityDepositAmount,
+    int? FreeKmPerDay,
+    decimal ExtraKmCharge,
+    bool HelmetIncluded,
+    string FuelPolicy,
+    string RegistrationNumber,
+    string Color,
+    int? Year,
+    string Status,
+    bool IsAvailableForDates,
+    List<string> Photos
+);
+
+public record CustomerRentalBookingRequestDto(
+    Guid FacilityId,
+    Guid VehicleId,
+    DateTime StartDateTime,
+    DateTime EndDateTime,
+    bool WithDriver = false,
+    HandoverMode PickupMode = HandoverMode.AT_SHOP,
+    string? PickupAddress = null,
+    HandoverMode DropMode = HandoverMode.AT_SHOP,
+    string? DropAddress = null,
+    string? DrivingLicenceNumber = null,
+    string? IdProofUrl = null,
+    string? CustomerPhone = null,
+    string? Notes = null
+);

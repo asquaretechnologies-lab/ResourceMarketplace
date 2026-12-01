@@ -19,8 +19,13 @@ const AuthContext = createContext<AuthContextType>({
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
-    const saved = localStorage.getItem('localbooking_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('localbooking_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      localStorage.removeItem('localbooking_user');
+      return null;
+    }
   });
 
   const [token, setToken] = useState<string | null>(() => {
@@ -41,8 +46,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('localbooking_token');
   };
 
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+      setToken(null);
+    };
+    window.addEventListener('localbooking:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('localbooking:unauthorized', handleUnauthorized);
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isAuthenticated: !!user }}>
+    <AuthContext.Provider value={{ user, token, login, logout, isAuthenticated: !!user && !!token }}>
       {children}
     </AuthContext.Provider>
   );

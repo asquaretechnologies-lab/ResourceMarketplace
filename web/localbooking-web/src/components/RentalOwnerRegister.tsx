@@ -7,9 +7,10 @@ import {
 import { 
   getTodayBoard, getOwnerVehicles, lookupRenter, createWalkInBooking, 
   processPickupHandover, processReturnInspection, settleRental, getDailyRentalReport,
-  getRentalPlans, getDrivers
+  getRentalPlans, createRentalPlan, getDrivers, getVehicleModels, createVehicle, USE_MOCKS
 } from '../services/api';
-import { TodayBoard, Vehicle, RentalBoardItem, ReturnEstimate } from '../types';
+import { uploadFileToStorage } from '../services/storage';
+import { TodayBoard, Vehicle, VehicleModel, RentalPlan, RentalBoardItem, ReturnEstimate } from '../types';
 
 interface RentalOwnerRegisterProps {
   facilityId: string;
@@ -23,6 +24,8 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
   const [activeTab, setActiveTab] = useState<'board' | 'fleet' | 'reports'>('board');
   const [boardData, setBoardData] = useState<TodayBoard | null>(null);
   const [fleet, setFleet] = useState<Vehicle[]>([]);
+  const [vehicleModels, setVehicleModels] = useState<VehicleModel[]>([]);
+  const [rentalPlans, setRentalPlans] = useState<RentalPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
@@ -35,6 +38,8 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
 
   // Add Vehicle Modal Form State (2-Wheeler vs 4-Wheeler)
   const [addVehicleCategory, setAddVehicleCategory] = useState<'2W' | '4W'>('2W');
+  const [addVehicleModelId, setAddVehicleModelId] = useState<number>(1);
+  const [addRentalPlanId, setAddRentalPlanId] = useState<string>('');
   const [addMakeModel, setAddMakeModel] = useState('Honda Activa 6G');
   const [addRegNumber, setAddRegNumber] = useState('');
   const [addColor, setAddColor] = useState('Matte Black');
@@ -47,6 +52,8 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
   const [addTransmission, setAddTransmission] = useState<'MANUAL' | 'AUTOMATIC'>('MANUAL');
   const [addFuelType, setAddFuelType] = useState<'PETROL' | 'DIESEL' | 'EV'>('PETROL');
   const [addSeats, setAddSeats] = useState(5);
+  const [addPhotoUrl, setAddPhotoUrl] = useState<string>('');
+  const [addVehicleSubmitting, setAddVehicleSubmitting] = useState(false);
 
   // Walk-in Form State
   const [walkInPhone, setWalkInPhone] = useState('');
@@ -84,12 +91,22 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
   const loadData = async () => {
     setLoading(true);
     try {
-      const [board, vehicles] = await Promise.all([
+      const [board, vehicles, models, plans] = await Promise.all([
         getTodayBoard(facilityId),
-        getOwnerVehicles(facilityId)
+        getOwnerVehicles(facilityId),
+        getVehicleModels().catch(() => []),
+        getRentalPlans(facilityId).catch(() => [])
       ]);
       setBoardData(board);
       setFleet(vehicles);
+      if (models.length > 0) {
+        setVehicleModels(models);
+        setAddVehicleModelId(models[0].vehicleModelId);
+      }
+      if (plans.length > 0) {
+        setRentalPlans(plans);
+        setAddRentalPlanId(plans[0].rentalPlanId);
+      }
     } catch (err) {
       console.warn('API error loading rental register, setting up live local state:', err);
       // Fallback demo state if running offline/local
@@ -352,14 +369,27 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
 
   const handleAddCategoryChange = (cat: '2W' | '4W') => {
     setAddVehicleCategory(cat);
-    if (cat === '2W') {
+    const matchingModels = vehicleModels.filter(m =>
+      cat === '2W'
+        ? m.category === 'SCOOTER' || m.category === 'BIKE'
+        : m.category !== 'SCOOTER' && m.category !== 'BIKE'
+    );
+    if (matchingModels.length > 0) {
+      setAddVehicleModelId(matchingModels[0].vehicleModelId);
+      setAddMakeModel(`${matchingModels[0].make} ${matchingModels[0].model}`);
+    } else if (cat === '2W') {
+      setAddVehicleModelId(1);
       setAddMakeModel('Honda Activa 6G');
+    } else {
+      setAddVehicleModelId(4);
+      setAddMakeModel('Maruti Swift ZXi');
+    }
+    if (cat === '2W') {
       setAddPricePerDay(650);
       setAddPricePerHour(70);
       setAddDeposit(1000);
       setAddSeats(2);
     } else {
-      setAddMakeModel('Maruti Swift ZXi');
       setAddPricePerDay(2400);
       setAddPricePerHour(220);
       setAddDeposit(4000);
@@ -367,48 +397,94 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
     }
   };
 
-  const handleAddVehicleSubmit = (e: React.FormEvent) => {
+  const handleAddVehicleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!addRegNumber.trim()) {
       alert('Please enter a valid vehicle registration number.');
       return;
     }
 
-    const parts = addMakeModel.split(' ');
-    const make = parts[0] || (addVehicleCategory === '2W' ? 'Honda' : 'Maruti');
-    const model = parts.slice(1).join(' ') || (addVehicleCategory === '2W' ? 'Activa 6G' : 'Swift ZXi');
+    setAddVehicleSubmitting(true);
+    try {
+      let planId = addRentalPlanId || rentalPlans[0]?.rentalPlanId;
+      if (!planId) {
+        const createdPlan = await createRentalPlan({
+          facilityId,
+          name: addVehicleCategory === '2W' ? '2-Wheeler Daily Plan' : '4-Wheeler Daily Plan',
+          pricePerHour: Number(addPricePerHour),
+          pricePerDay: Number(addPricePerDay),
+          minHours: 4,
+          freeKmPerDay: addVehicleCategory === '2W' ? 150 : 250,
+          extraKmCharge: addVehicleCategory === '2W' ? 3 : 10,
+          lateFeePerHour: 100,
+          graceMinutes: 30,
+          securityDepositAmount: Number(addDeposit),
+          helmetIncluded: addVehicleCategory === '2W',
+          fuelPolicy: 0, // SAME_TO_SAME
+        });
+        planId = createdPlan.rentalPlanId;
+        setRentalPlans(prev => [...prev, createdPlan]);
+      }
 
-    const newVehicle: Vehicle = {
-      vehicleId: 'veh-' + Math.random().toString(36).substring(7),
-      facilityId,
-      vehicleModelId: addVehicleCategory === '2W' ? 1 : 4,
-      make,
-      model,
-      category: addVehicleCategory === '2W' ? 'BIKE' : 'CAR',
-      transmission: addVehicleCategory === '2W' ? 'AUTOMATIC' : addTransmission,
-      fuelType: addVehicleCategory === '2W' ? 'PETROL' : addFuelType,
-      seats: addVehicleCategory === '2W' ? 2 : addSeats,
-      rentalPlanId: 'rp-default',
-      rentalPlanName: addVehicleCategory === '2W' ? '2-Wheeler Daily Plan' : '4-Wheeler Daily Plan',
-      pricePerDay: Number(addPricePerDay),
-      pricePerHour: Number(addPricePerHour),
-      securityDepositAmount: Number(addDeposit),
-      registrationNumber: addRegNumber.trim().toUpperCase(),
-      color: addColor,
-      year: Number(addYear),
-      odometerKm: Number(addOdo),
-      fuelLevelPercent: Number(addFuel),
-      status: 'AVAILABLE',
-      isListedOnline: true,
-      photos: []
-    };
+      const created = await createVehicle({
+        facilityId,
+        vehicleModelId: addVehicleModelId,
+        rentalPlanId: planId,
+        registrationNumber: addRegNumber.trim().toUpperCase(),
+        color: addColor,
+        year: Number(addYear),
+        description: `${addVehicleCategory === '2W' ? '2-Wheeler' : '4-Wheeler'} rental vehicle`,
+        odometerKm: Number(addOdo),
+        fuelLevelPercent: Number(addFuel),
+        isListedOnline: true,
+        photoUrls: addPhotoUrl ? [addPhotoUrl] : [],
+      });
 
-    setFleet(prev => [newVehicle, ...prev]);
-    setActionSuccessMsg(
-      `${addVehicleCategory === '2W' ? '2-Wheeler' : '4-Wheeler'} ${addRegNumber.trim().toUpperCase()} (${make} ${model}) added to fleet successfully!`
-    );
-    setIsAddVehicleOpen(false);
-    setAddRegNumber('');
+      setFleet(prev => [created, ...prev]);
+      setActionSuccessMsg(
+        `${addVehicleCategory === '2W' ? '2-Wheeler' : '4-Wheeler'} ${created.registrationNumber} (${created.make} ${created.model}) saved to fleet!`
+      );
+      setIsAddVehicleOpen(false);
+      setAddRegNumber('');
+      setAddPhotoUrl('');
+    } catch (err: any) {
+      if (USE_MOCKS) {
+        const parts = addMakeModel.split(' ');
+        const make = parts[0] || (addVehicleCategory === '2W' ? 'Honda' : 'Maruti');
+        const model = parts.slice(1).join(' ') || (addVehicleCategory === '2W' ? 'Activa 6G' : 'Swift ZXi');
+        const fallbackVehicle: Vehicle = {
+          vehicleId: 'veh-' + Math.random().toString(36).substring(7),
+          facilityId,
+          vehicleModelId: addVehicleModelId,
+          make,
+          model,
+          category: addVehicleCategory === '2W' ? 'BIKE' : 'HATCHBACK',
+          transmission: addVehicleCategory === '2W' ? 'AUTOMATIC' : addTransmission,
+          fuelType: addVehicleCategory === '2W' ? 'PETROL' : addFuelType,
+          seats: addVehicleCategory === '2W' ? 2 : addSeats,
+          rentalPlanId: addRentalPlanId || 'rp-default',
+          rentalPlanName: addVehicleCategory === '2W' ? '2-Wheeler Daily Plan' : '4-Wheeler Daily Plan',
+          pricePerDay: Number(addPricePerDay),
+          pricePerHour: Number(addPricePerHour),
+          securityDepositAmount: Number(addDeposit),
+          registrationNumber: addRegNumber.trim().toUpperCase(),
+          color: addColor,
+          year: Number(addYear),
+          odometerKm: Number(addOdo),
+          fuelLevelPercent: Number(addFuel),
+          status: 'AVAILABLE',
+          isListedOnline: true,
+          photos: addPhotoUrl ? [addPhotoUrl] : []
+        };
+        setFleet(prev => [fallbackVehicle, ...prev]);
+        setIsAddVehicleOpen(false);
+        setAddRegNumber('');
+      } else {
+        alert(`Failed to add vehicle: ${err?.response?.data?.message || err?.message || 'Error occurred'}`);
+      }
+    } finally {
+      setAddVehicleSubmitting(false);
+    }
   };
 
   const handlePickupSubmit = async (e: React.FormEvent) => {
@@ -1597,43 +1673,137 @@ export const RentalOwnerRegister: React.FC<RentalOwnerRegisterProps> = ({
 
             <form onSubmit={handleAddVehicleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               
-              {/* Model selection */}
+              {/* Model selection (from live API VehicleModels, filtered by 2W/4W) */}
               <div>
                 <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px', fontWeight: 600 }}>
                   Select Vehicle Model *
                 </label>
-                <select
-                  value={addMakeModel}
-                  onChange={e => setAddMakeModel(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    background: '#0b111e',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    color: '#fff',
-                    fontSize: '0.85rem'
+                {(() => {
+                  const filteredModels = vehicleModels.filter(m =>
+                    addVehicleCategory === '2W'
+                      ? m.category === 'SCOOTER' || m.category === 'BIKE'
+                      : m.category !== 'SCOOTER' && m.category !== 'BIKE'
+                  );
+                  if (filteredModels.length > 0) {
+                    return (
+                      <select
+                        value={addVehicleModelId}
+                        onChange={e => {
+                          const id = Number(e.target.value);
+                          setAddVehicleModelId(id);
+                          const found = filteredModels.find(m => m.vehicleModelId === id);
+                          if (found) setAddMakeModel(`${found.make} ${found.model}`);
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '8px',
+                          background: '#0b111e',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#fff',
+                          fontSize: '0.85rem'
+                        }}
+                      >
+                        {filteredModels.map(m => (
+                          <option key={m.vehicleModelId} value={m.vehicleModelId}>
+                            {m.make} {m.model} ({m.category} • {m.transmission} • {m.fuelType})
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  }
+                  return (
+                    <select
+                      value={addMakeModel}
+                      onChange={e => setAddMakeModel(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '8px',
+                        background: '#0b111e',
+                        border: '1px solid rgba(255, 255, 255, 0.12)',
+                        color: '#fff',
+                        fontSize: '0.85rem'
+                      }}
+                    >
+                      {addVehicleCategory === '2W' ? (
+                        <>
+                          <option value="Honda Activa 6G">Honda Activa 6G (110cc Scooter)</option>
+                          <option value="Royal Enfield Classic 350">Royal Enfield Classic 350 (Cruiser)</option>
+                          <option value="Royal Enfield Himalayan 450">Royal Enfield Himalayan 450 (Adventure)</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="Maruti Swift ZXi">Maruti Swift ZXi (Hatchback)</option>
+                          <option value="Mahindra Thar 4x4">Mahindra Thar 4x4 (Off-Road SUV)</option>
+                        </>
+                      )}
+                    </select>
+                  );
+                })()}
+              </div>
+
+              {/* Rental Plan selection (from live API) */}
+              {rentalPlans.length > 0 && (
+                <div>
+                  <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px', fontWeight: 600 }}>
+                    Pricing / Rental Plan *
+                  </label>
+                  <select
+                    value={addRentalPlanId}
+                    onChange={e => {
+                      setAddRentalPlanId(e.target.value);
+                      const p = rentalPlans.find(x => x.rentalPlanId === e.target.value);
+                      if (p) {
+                        setAddPricePerDay(p.pricePerDay);
+                        if (p.pricePerHour) setAddPricePerHour(p.pricePerHour);
+                        setAddDeposit(p.securityDepositAmount);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      background: '#0b111e',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      color: '#fff',
+                      fontSize: '0.85rem'
+                    }}
+                  >
+                    {rentalPlans.map(p => (
+                      <option key={p.rentalPlanId} value={p.rentalPlanId}>
+                        {p.name} — ₹{p.pricePerDay}/day (Deposit ₹{p.securityDepositAmount})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Optional Vehicle Photo Upload */}
+              <div>
+                <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px' }}>
+                  Vehicle Photo (optional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const uploaded = await uploadFileToStorage(file, 'vehicle-photos');
+                      setAddPhotoUrl(uploaded.publicUrl);
+                    } catch (err: any) {
+                      alert(err?.message || 'Photo upload failed.');
+                    }
                   }}
-                >
-                  {addVehicleCategory === '2W' ? (
-                    <>
-                      <option value="Honda Activa 6G">Honda Activa 6G (110cc Scooter)</option>
-                      <option value="Suzuki Access 125">Suzuki Access 125 (125cc Scooter)</option>
-                      <option value="Royal Enfield Classic 350">Royal Enfield Classic 350 (Cruiser)</option>
-                      <option value="Royal Enfield Hunter 350">Royal Enfield Hunter 350 (Roadster)</option>
-                      <option value="Royal Enfield Himalayan 450">Royal Enfield Himalayan 450 (Adventure)</option>
-                      <option value="Ather 450X">Ather 450X (Electric Scooter)</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="Maruti Swift ZXi">Maruti Swift ZXi (Hatchback)</option>
-                      <option value="Hyundai i20">Hyundai i20 (Premium Hatchback)</option>
-                      <option value="Maruti Dzire">Maruti Dzire (Compact Sedan)</option>
-                      <option value="Mahindra Thar 4x4">Mahindra Thar 4x4 (Off-Road SUV)</option>
-                      <option value="Toyota Innova Crysta">Toyota Innova Crysta (7-Seater MUV)</option>
-                    </>
-                  )}
-                </select>
+                  style={{ width: '100%', fontSize: '0.75rem', color: '#94a3b8' }}
+                />
+                {addPhotoUrl && (
+                  <span style={{ fontSize: '0.7rem', color: '#34d399', display: 'block', marginTop: '4px' }}>
+                    ✓ Photo attached ({addPhotoUrl.split('/').pop()})
+                  </span>
+                )}
               </div>
 
               {/* Reg Number & Color */}

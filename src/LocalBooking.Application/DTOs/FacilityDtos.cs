@@ -38,7 +38,88 @@ public record FacilityDto(
     List<string> Photos,
     List<string> Features,
     List<ParkingAreaDto> ParkingAreas,
-    List<ResourceDto> Resources
+    List<ResourceDto> Resources,
+    string? UpiVpa = null,
+    string? UpiPayeeName = null,
+    bool AcceptsDirectUpi = true,
+    bool AcceptsCash = true,
+    bool OffersDriver = false,
+    bool OffersDelivery = false,
+    decimal DeliveryFeeFlat = 0,
+    decimal DeliveryFeePerKm = 0,
+    string? ContactPhone = null,
+    string? DocumentName = null,
+    string? DocumentUrl = null,
+    decimal CommissionRate = 10.0m
+);
+
+public record CreateFacilityParkingInputDto(
+    int VehicleTypeId,
+    int TotalCapacity,
+    decimal PricePerHour
+);
+
+public record CreateFacilityRentalPlanInputDto(
+    string Name,
+    decimal PricePerDay,
+    decimal? PricePerHour,
+    decimal SecurityDepositAmount,
+    int? FreeKmPerDay,
+    decimal ExtraKmCharge,
+    bool HelmetIncluded,
+    string FuelPolicy = "SAME_TO_SAME"
+);
+
+public record CreateFacilityRequestDto(
+    string FacilityType, // PARKING, SPORTS, RENTAL
+    string Name,
+    string Description,
+    string Address,
+    string District,
+    string? State = "Kerala",
+    string? PostalCode = "683101",
+    double? Latitude = 10.1084,
+    double? Longitude = 76.3572,
+    string? Landmark = null,
+    bool Is24Hours = true,
+    string? OpeningTime = "06:00",
+    string? ClosingTime = "22:00",
+    string? PhotoUrl = null,
+    List<CreateFacilityParkingInputDto>? ParkingAreas = null,
+    string? SportsResourceName = null,
+    int? SportsTypeId = 1,
+    decimal? SportsPricePerHour = 1200,
+    string? RentalCategory = null, // TWO_WHEELER, FOUR_WHEELER, BOTH
+    List<CreateFacilityRentalPlanInputDto>? RentalPlans = null,
+    string? ContactPhone = null,
+    string? UpiVpa = null,
+    bool OffersDriver = false,
+    bool OffersDelivery = false,
+    decimal DeliveryFeeFlat = 0,
+    string? DocumentName = null,
+    string? DocumentUrl = null
+);
+
+public record AdminFacilityApprovalRequestDto(
+    string Status, // APPROVED, REJECTED, PENDING_REVIEW
+    string? Remarks = null
+);
+
+public record AdminCommissionRequestDto(
+    decimal CommissionRate
+);
+
+public record AdminDashboardStatsDto(
+    int TotalFacilities,
+    int ApprovedFacilities,
+    int PendingFacilities,
+    int RejectedFacilities,
+    decimal TotalGrossVolume,
+    decimal TotalPlatformCommission,
+    decimal GlobalCommissionRate,
+    int TotalUsers,
+    int CustomerCount,
+    int OwnerCount
 );
 
 public record ParkingAreaDto(

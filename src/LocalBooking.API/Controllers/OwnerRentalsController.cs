@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using LocalBooking.Application.DTOs;
@@ -6,19 +7,22 @@ using LocalBooking.Application.Interfaces;
 using LocalBooking.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LocalBooking.API.Controllers;
 
 [ApiController]
 [Route("api/owner/rentals")]
-[Authorize]
+[Authorize(Roles = "OWNER,STAFF,ADMIN")]
 public class OwnerRentalsController : ControllerBase
 {
     private readonly IRentalService _rentalService;
+    private readonly ILocalBookingDbContext _dbContext;
 
-    public OwnerRentalsController(IRentalService rentalService)
+    public OwnerRentalsController(IRentalService rentalService, ILocalBookingDbContext dbContext)
     {
         _rentalService = rentalService;
+        _dbContext = dbContext;
     }
 
     [HttpGet("vehicle-models")]
@@ -31,6 +35,9 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("vehicles")]
     public async Task<IActionResult> GetVehicles([FromQuery] Guid facilityId)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to access this facility's fleet." });
+
         var vehicles = await _rentalService.GetOwnerVehiclesAsync(facilityId);
         return Ok(new { success = true, data = vehicles });
     }
@@ -39,6 +46,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,ADMIN")]
     public async Task<IActionResult> CreateVehicle([FromBody] CreateVehicleRequestDto request)
     {
+        if (!await CanAccessFacilityAsync(request.FacilityId))
+            return StatusCode(403, new { success = false, message = "You can only add vehicles to your own rental facilities." });
+
         try
         {
             var userId = GetUserId();
@@ -55,6 +65,18 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> UpdateVehicleStatus(Guid id, [FromBody] UpdateStatusDto dto)
     {
+        var vehicleFacilityId = await _dbContext.Vehicles
+            .AsNoTracking()
+            .Where(v => v.VehicleId == id)
+            .Select(v => (Guid?)v.FacilityId)
+            .FirstOrDefaultAsync();
+
+        if (!vehicleFacilityId.HasValue)
+            return NotFound(new { success = false, message = "Vehicle not found." });
+
+        if (!await CanAccessFacilityAsync(vehicleFacilityId.Value))
+            return StatusCode(403, new { success = false, message = "You do not have permission to modify this vehicle." });
+
         var userId = GetUserId();
         if (!Enum.TryParse<VehicleStatus>(dto.Status, true, out var status))
             return BadRequest(new { success = false, message = "Invalid vehicle status." });
@@ -67,6 +89,9 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("plans")]
     public async Task<IActionResult> GetPlans([FromQuery] Guid facilityId)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view this facility's plans." });
+
         var plans = await _rentalService.GetRentalPlansAsync(facilityId);
         return Ok(new { success = true, data = plans });
     }
@@ -75,6 +100,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,ADMIN")]
     public async Task<IActionResult> CreatePlan([FromBody] CreateRentalPlanRequestDto request)
     {
+        if (!await CanAccessFacilityAsync(request.FacilityId))
+            return StatusCode(403, new { success = false, message = "You can only create pricing plans for your own facilities." });
+
         try
         {
             var userId = GetUserId();
@@ -90,6 +118,9 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("drivers")]
     public async Task<IActionResult> GetDrivers([FromQuery] Guid facilityId)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view this facility's drivers." });
+
         var drivers = await _rentalService.GetDriversAsync(facilityId);
         return Ok(new { success = true, data = drivers });
     }
@@ -98,6 +129,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,ADMIN")]
     public async Task<IActionResult> CreateDriver([FromBody] CreateDriverRequestDto request)
     {
+        if (!await CanAccessFacilityAsync(request.FacilityId))
+            return StatusCode(403, new { success = false, message = "You can only add drivers to your own facilities." });
+
         try
         {
             var userId = GetUserId();
@@ -113,6 +147,9 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("renter-lookup")]
     public async Task<IActionResult> LookupRenter([FromQuery] Guid facilityId, [FromQuery] string phone)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to look up renters for this facility." });
+
         if (string.IsNullOrWhiteSpace(phone))
             return BadRequest(new { success = false, message = "Phone number is required." });
 
@@ -124,6 +161,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> CreateWalkIn([FromBody] WalkInBookingRequestDto request)
     {
+        if (!await CanAccessFacilityAsync(request.FacilityId))
+            return StatusCode(403, new { success = false, message = "You can only register walk-in bookings for your own facilities." });
+
         try
         {
             var staffId = GetUserId();
@@ -139,6 +179,9 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("today-board")]
     public async Task<IActionResult> GetTodayBoard([FromQuery] Guid facilityId, [FromQuery] DateTime? date)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view this facility's board." });
+
         var board = await _rentalService.GetTodayBoardAsync(facilityId, date);
         return Ok(new { success = true, data = board });
     }
@@ -147,6 +190,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> ProcessPickup(Guid bookingId, [FromBody] PickupHandoverRequestDto request)
     {
+        if (!await CanAccessBookingFacilityAsync(bookingId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to hand over this booking." });
+
         var staffId = GetUserId();
         bool ok = await _rentalService.ProcessPickupAsync(staffId, bookingId, request);
         if (!ok) return BadRequest(new { success = false, message = "Unable to process pickup handover." });
@@ -157,6 +203,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> ProcessReturn(Guid bookingId, [FromBody] ReturnInspectionRequestDto request)
     {
+        if (!await CanAccessBookingFacilityAsync(bookingId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to inspect return for this booking." });
+
         try
         {
             var staffId = GetUserId();
@@ -173,6 +222,9 @@ public class OwnerRentalsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> SettleRental(Guid bookingId, [FromBody] SettleRentalRequestDto request)
     {
+        if (!await CanAccessBookingFacilityAsync(bookingId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to settle this rental." });
+
         var staffId = GetUserId();
         bool ok = await _rentalService.SettleRentalAsync(staffId, bookingId, request);
         if (!ok) return BadRequest(new { success = false, message = "Unable to complete settlement." });
@@ -182,9 +234,31 @@ public class OwnerRentalsController : ControllerBase
     [HttpGet("reports/daily")]
     public async Task<IActionResult> GetDailyReport([FromQuery] Guid facilityId, [FromQuery] DateTime? date)
     {
+        if (!await CanAccessFacilityAsync(facilityId))
+            return StatusCode(403, new { success = false, message = "You do not have permission to view reports for this facility." });
+
         var targetDate = date ?? DateTime.UtcNow;
         var report = await _rentalService.GetDailyReportAsync(facilityId, targetDate);
         return Ok(new { success = true, data = report });
+    }
+
+    private async Task<bool> CanAccessFacilityAsync(Guid facilityId)
+    {
+        if (User.IsInRole("ADMIN")) return true;
+        var userId = GetUserId();
+        return await _dbContext.Facilities
+            .AsNoTracking()
+            .AnyAsync(f => f.FacilityId == facilityId && f.OwnerId == userId);
+    }
+
+    private async Task<bool> CanAccessBookingFacilityAsync(Guid bookingId)
+    {
+        if (User.IsInRole("ADMIN")) return true;
+        var userId = GetUserId();
+        return await _dbContext.Bookings
+            .AsNoTracking()
+            .Include(b => b.Facility)
+            .AnyAsync(b => b.BookingId == bookingId && b.Facility.OwnerId == userId);
     }
 
     private Guid GetUserId()

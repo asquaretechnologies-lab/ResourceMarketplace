@@ -1,10 +1,12 @@
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using LocalBooking.Application.DTOs;
 using LocalBooking.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LocalBooking.API.Controllers;
 
@@ -14,10 +16,12 @@ namespace LocalBooking.API.Controllers;
 public class BookingsController : ControllerBase
 {
     private readonly IBookingService _bookingService;
+    private readonly ILocalBookingDbContext _dbContext;
 
-    public BookingsController(IBookingService bookingService)
+    public BookingsController(IBookingService bookingService, ILocalBookingDbContext dbContext)
     {
         _bookingService = bookingService;
+        _dbContext = dbContext;
     }
 
     [HttpPost]
@@ -46,6 +50,22 @@ public class BookingsController : ControllerBase
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetBookingById(Guid id)
     {
+        var userId = GetUserIdFromClaims();
+        var isAdmin = User.IsInRole("ADMIN");
+
+        var ownership = await _dbContext.Bookings
+            .AsNoTracking()
+            .Include(b => b.Facility)
+            .Where(b => b.BookingId == id)
+            .Select(b => new { b.UserId, b.Facility.OwnerId })
+            .FirstOrDefaultAsync();
+
+        if (ownership == null)
+            return NotFound(new { success = false, message = "Booking not found." });
+
+        if (!isAdmin && ownership.UserId != userId && ownership.OwnerId != userId)
+            return StatusCode(403, new { success = false, message = "You do not have permission to view this booking." });
+
         var booking = await _bookingService.GetBookingByIdAsync(id);
         if (booking == null) return NotFound(new { success = false, message = "Booking not found." });
         return Ok(new { success = true, data = booking });
@@ -56,6 +76,23 @@ public class BookingsController : ControllerBase
     public async Task<IActionResult> CheckInOrOut([FromBody] CheckInRequestDto request)
     {
         Guid staffUserId = GetUserIdFromClaims();
+
+        if (!User.IsInRole("ADMIN"))
+        {
+            var bookingOwnerId = await _dbContext.Bookings
+                .AsNoTracking()
+                .Include(b => b.Facility)
+                .Where(b => b.QRCodeToken == request.QRCodeTokenOrBookingNumber ||
+                            b.BookingNumber == request.QRCodeTokenOrBookingNumber)
+                .Select(b => (Guid?)b.Facility.OwnerId)
+                .FirstOrDefaultAsync();
+
+            if (bookingOwnerId.HasValue && bookingOwnerId.Value != staffUserId)
+            {
+                return StatusCode(403, new { success = false, message = "You can only check in bookings for your own facilities." });
+            }
+        }
+
         var response = await _bookingService.ProcessCheckInOrOutAsync(staffUserId, request);
         if (!response.Success)
         {

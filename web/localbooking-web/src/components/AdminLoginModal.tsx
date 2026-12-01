@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { loginUser, USE_MOCKS } from '../services/api';
 import { User } from '../types';
-import { X, Shield, Lock, Key } from 'lucide-react';
+import { X, Shield, Lock, Mail } from 'lucide-react';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -10,24 +11,52 @@ interface AdminLoginModalProps {
 
 export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClose }) => {
   const { login } = useAuth();
-  const [adminKey, setAdminKey] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   if (!isOpen) return null;
 
-  const handleAdminSubmit = (e: React.FormEvent) => {
+  const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Team Admin Secret Verification
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
+      const res = await loginUser(adminEmail.trim(), password);
+      if (!res.success || !res.user || !res.token) {
+        setErrorMsg(res.message || 'Invalid admin credentials.');
+        return;
+      }
+
+      if (res.user.userType !== 'ADMIN') {
+        setErrorMsg('Access denied. This account does not have ADMIN privileges.');
+        return;
+      }
+
+      login(res.user as User, res.token);
+      setAdminEmail('');
+      setPassword('');
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Admin authentication failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDevDemoAdmin = () => {
+    if (!USE_MOCKS) return;
     const adminUser: User = {
       userId: '11111111-1111-1111-1111-111111111111',
-      name: 'System Admin (Platform Operator)',
+      name: 'System Admin (Dev Mock)',
       email: 'admin@localbooking.com',
-      mobile: '+91 98470 00000',
+      mobile: '+919876543210',
       userType: 'ADMIN',
       status: 'ACTIVE'
     };
-    login(adminUser, 'ADMIN_SECRET_JWT_TOKEN');
+    login(adminUser, 'DEV_MOCK_ADMIN_TOKEN');
     onClose();
   };
 
@@ -49,18 +78,18 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
           </div>
           <h2 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'white' }}>Platform Admin Portal</h2>
           <p style={{ fontSize: '0.775rem', color: '#94a3b8', marginTop: '2px' }}>
-            Restricted System Operator Authentication
+            Sign in with your verified Admin JWT credentials
           </p>
         </div>
 
         <form onSubmit={handleAdminSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div className="search-input-group" style={{ background: '#0b111e' }}>
-            <Key size={16} color="#3b82f6" />
+            <Mail size={16} color="#3b82f6" />
             <input
               type="text"
-              placeholder="Admin Username / Key"
-              value={adminKey}
-              onChange={(e) => setAdminKey(e.target.value)}
+              placeholder="Admin Email (e.g. admin@localbooking.com)"
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
               required
             />
           </div>
@@ -69,7 +98,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
             <Lock size={16} color="#3b82f6" />
             <input
               type="password"
-              placeholder="Secret Passcode"
+              placeholder="Admin Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -77,26 +106,31 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({ isOpen, onClos
           </div>
 
           {errorMsg && (
-            <p style={{ fontSize: '0.75rem', color: '#f87171', textAlign: 'center' }}>{errorMsg}</p>
+            <p role="alert" style={{ fontSize: '0.78rem', color: '#fca5a5', textAlign: 'center', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '8px 10px', borderRadius: '8px', margin: 0 }}>
+              {errorMsg}
+            </p>
           )}
 
           <button
             type="submit"
-            style={{ width: '100%', padding: '12px', borderRadius: '12px', border: 'none', background: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)', color: 'white', fontWeight: 700, fontSize: '0.85rem', cursor: 'pointer', boxShadow: '0 4px 14px rgba(59, 130, 246, 0.3)' }}
+            disabled={loading}
+            style={{ width: '100%', padding: '12px', borderRadius: '12px', border: 'none', background: 'linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%)', color: 'white', fontWeight: 700, fontSize: '0.85rem', cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.7 : 1, boxShadow: '0 4px 14px rgba(59, 130, 246, 0.3)' }}
           >
-            AUTHENTICATE ADMIN
+            {loading ? 'VERIFYING CREDENTIALS...' : 'AUTHENTICATE ADMIN'}
           </button>
         </form>
 
-        <div style={{ marginTop: '16px', textAlign: 'center' }}>
-          <button
-            type="button"
-            onClick={handleAdminSubmit}
-            style={{ background: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#60a5fa', padding: '6px 12px', borderRadius: '8px', fontSize: '0.725rem', fontWeight: 700, cursor: 'pointer' }}
-          >
-            ⚡ 1-Click Demo Admin Login
-          </button>
-        </div>
+        {USE_MOCKS && (
+          <div style={{ marginTop: '16px', textAlign: 'center' }}>
+            <button
+              type="button"
+              onClick={handleDevDemoAdmin}
+              style={{ background: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#60a5fa', padding: '6px 12px', borderRadius: '8px', fontSize: '0.725rem', fontWeight: 700, cursor: 'pointer' }}
+            >
+              ⚡ Dev Mock Admin Login
+            </button>
+          </div>
+        )}
 
       </div>
 

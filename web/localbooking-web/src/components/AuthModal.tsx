@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { loginUser, registerUser, USE_MOCKS } from '../services/api';
 import { User } from '../types';
 import { X, Lock, Mail, Phone, User as UserIcon } from 'lucide-react';
-import axios from 'axios';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -33,60 +33,59 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialRo
 
     try {
       if (isLoginView) {
-        try {
-          const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5168/api';
-          const res = await axios.post(`${API_BASE_URL}/auth/login`, {
-            emailOrMobile,
-            password
-          });
-          if (res.data.success) {
-            login(res.data.user, res.data.token);
-            onClose();
-            return;
-          }
-        } catch {
-          // Dev Instant Demo Fallback
+        const res = await loginUser(emailOrMobile.trim(), password);
+        if (res.success && res.user && res.token) {
+          login(res.user as User, res.token);
+          onClose();
+          return;
         }
-
-        const demoUser: User = {
-          userId: userType === 'OWNER' ? '22222222-2222-2222-2222-222222222222' : '44444444-4444-4444-4444-444444444444',
-          name: userType === 'OWNER' ? 'Aravind (Railway Parking Owner)' : 'Rahul Nair (Customer)',
-          email: emailOrMobile || (userType === 'OWNER' ? 'aravind.owner@gmail.com' : 'rahul.nair@gmail.com'),
-          mobile: '+91 98470 12345',
-          userType: userType,
-          status: 'ACTIVE'
-        };
-        login(demoUser, 'DEMO_JWT_TOKEN');
-        onClose();
+        setErrorMsg(res.message || 'Invalid email/mobile or password.');
       } else {
-        const newUser: User = {
-          userId: 'demo-user-' + Math.random().toString(36).substring(7),
-          name: name || 'New Account User',
-          email: email || 'user@gmail.com',
-          mobile: mobile || '+91 98765 43210',
-          userType: userType,
-          status: 'ACTIVE'
-        };
-        login(newUser, 'DEMO_JWT_TOKEN');
-        onClose();
+        const res = await registerUser({
+          name: name.trim(),
+          email: email.trim(),
+          mobile: mobile.trim(),
+          password,
+          userType,
+        });
+        if (res.success && res.user && res.token) {
+          login(res.user as User, res.token);
+          onClose();
+          return;
+        }
+        setErrorMsg(res.message || 'Registration failed.');
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Authentication failed');
+      if (USE_MOCKS) {
+        const demoUser: User = {
+          userId: userType === 'OWNER' ? '22222222-2222-2222-2222-222222222222' : '44444444-4444-4444-4444-444444444444',
+          name: name || (userType === 'OWNER' ? 'Aravind (Dev Mock Owner)' : 'Rahul Nair (Dev Mock Customer)'),
+          email: email || emailOrMobile || (userType === 'OWNER' ? 'aravind.owner@gmail.com' : 'rahul.nair@gmail.com'),
+          mobile: mobile || '+91 98470 12345',
+          userType,
+          status: 'ACTIVE'
+        };
+        login(demoUser, 'DEV_MOCK_JWT_TOKEN');
+        onClose();
+      } else {
+        setErrorMsg(err?.message || 'Authentication failed. Please check your credentials.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   const handleQuickDemoLogin = (role: 'CUSTOMER' | 'OWNER') => {
+    if (!USE_MOCKS) return;
     const demoUser: User = {
       userId: role === 'OWNER' ? '22222222-2222-2222-2222-222222222222' : '44444444-4444-4444-4444-444444444444',
-      name: role === 'OWNER' ? 'Aravind (Railway Parking Owner)' : 'Rahul Nair (Customer)',
+      name: role === 'OWNER' ? 'Aravind (Dev Mock Owner)' : 'Rahul Nair (Dev Mock Customer)',
       email: role === 'OWNER' ? 'aravind.owner@gmail.com' : 'rahul.nair@gmail.com',
       mobile: '+91 98470 12345',
       userType: role,
       status: 'ACTIVE'
     };
-    login(demoUser, 'DEMO_JWT_TOKEN');
+    login(demoUser, 'DEV_MOCK_JWT_TOKEN');
     onClose();
   };
 
@@ -107,27 +106,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialRo
             {isLoginView ? 'Account Login' : 'Create Account'}
           </h2>
           <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '2px' }}>
-            Select your account type to proceed
+            {isLoginView ? 'Sign in with your registered email or mobile' : 'Select your account type to register'}
           </p>
         </div>
 
         {/* Customer vs Facility Owner Toggle (NO ADMIN OPTION HERE) */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#090d16', padding: '4px', borderRadius: '12px', marginBottom: '20px', border: '1px solid var(--border-light)' }}>
-          <button
-            type="button"
-            onClick={() => setUserType('CUSTOMER')}
-            style={{ padding: '10px 4px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, border: 'none', background: userType === 'CUSTOMER' ? 'var(--emerald-primary)' : 'transparent', color: userType === 'CUSTOMER' ? 'white' : '#94a3b8', cursor: 'pointer' }}
-          >
-            Customer
-          </button>
-          <button
-            type="button"
-            onClick={() => setUserType('OWNER')}
-            style={{ padding: '10px 4px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, border: 'none', background: userType === 'OWNER' ? 'var(--amber-primary)' : 'transparent', color: userType === 'OWNER' ? 'white' : '#94a3b8', cursor: 'pointer' }}
-          >
-            Facility Owner
-          </button>
-        </div>
+        {!isLoginView && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: '#090d16', padding: '4px', borderRadius: '12px', marginBottom: '20px', border: '1px solid var(--border-light)' }}>
+            <button
+              type="button"
+              onClick={() => setUserType('CUSTOMER')}
+              style={{ padding: '10px 4px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, border: 'none', background: userType === 'CUSTOMER' ? 'var(--emerald-primary)' : 'transparent', color: userType === 'CUSTOMER' ? 'white' : '#94a3b8', cursor: 'pointer' }}
+            >
+              Customer
+            </button>
+            <button
+              type="button"
+              onClick={() => setUserType('OWNER')}
+              style={{ padding: '10px 4px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, border: 'none', background: userType === 'OWNER' ? 'var(--amber-primary)' : 'transparent', color: userType === 'OWNER' ? 'white' : '#94a3b8', cursor: 'pointer' }}
+            >
+              Facility Owner
+            </button>
+          </div>
+        )}
 
         <form onSubmit={handleFormSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           
@@ -184,15 +185,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialRo
             <Lock size={16} color="#94a3b8" />
             <input
               type="password"
-              placeholder="Password"
+              placeholder="Password (min 6 characters)"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              minLength={6}
               required
             />
           </div>
 
           {errorMsg && (
-            <p style={{ fontSize: '0.75rem', color: '#f87171', textAlign: 'center' }}>{errorMsg}</p>
+            <p role="alert" style={{ fontSize: '0.78rem', color: '#fca5a5', textAlign: 'center', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '8px 10px', borderRadius: '8px', margin: 0 }}>
+              {errorMsg}
+            </p>
           )}
 
           <button
@@ -201,35 +205,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, initialRo
             className="btn-search"
             style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: '0.85rem' }}
           >
-            {loading ? 'Authenticating...' : isLoginView ? `LOGIN AS ${userType}` : 'REGISTER ACCOUNT'}
+            {loading ? 'Authenticating...' : isLoginView ? 'SIGN IN' : `REGISTER AS ${userType}`}
           </button>
         </form>
 
-        {/* Quick Demo Logins Bar */}
-        <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
-          <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, display: 'block', textAlign: 'center', marginBottom: '8px' }}>
-            QUICK 1-CLICK DEMO LOGINS:
-          </span>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-            <button
-              onClick={() => handleQuickDemoLogin('CUSTOMER')}
-              style={{ background: 'rgba(16, 185, 129, 0.15)', border: '1px solid var(--border-emerald)', color: '#34d399', padding: '8px', borderRadius: '8px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Customer Demo Login
-            </button>
-            <button
-              onClick={() => handleQuickDemoLogin('OWNER')}
-              style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid var(--border-amber)', color: '#fbbf24', padding: '8px', borderRadius: '8px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Owner Demo Login
-            </button>
+        {/* Dev-only Quick Demo Logins Bar (never rendered in production) */}
+        {USE_MOCKS && (
+          <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
+            <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, display: 'block', textAlign: 'center', marginBottom: '8px' }}>
+              DEV-ONLY QUICK MOCK LOGINS:
+            </span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('CUSTOMER')}
+                style={{ background: 'rgba(16, 185, 129, 0.15)', border: '1px solid var(--border-emerald)', color: '#34d399', padding: '8px', borderRadius: '8px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Customer Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickDemoLogin('OWNER')}
+                style={{ background: 'rgba(245, 158, 11, 0.15)', border: '1px solid var(--border-amber)', color: '#fbbf24', padding: '8px', borderRadius: '8px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Owner Demo
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '0.8rem', color: '#94a3b8' }}>
           {isLoginView ? "Don't have an account? " : "Already have an account? "}
           <button
-            onClick={() => setIsLoginView(!isLoginView)}
+            type="button"
+            onClick={() => {
+              setIsLoginView(!isLoginView);
+              setErrorMsg('');
+            }}
             style={{ background: 'transparent', border: 'none', color: '#10b981', fontWeight: 700, cursor: 'pointer' }}
           >
             {isLoginView ? 'Register' : 'Login'}

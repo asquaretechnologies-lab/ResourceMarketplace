@@ -34,4 +34,13 @@ public interface IRentalService
 
     // Reports
     Task<DailyRentalReportDto> GetDailyReportAsync(Guid facilityId, DateTime date);
+
+    // Public / Customer Online Rental Booking
+    Task<List<PublicVehicleAvailabilityDto>> GetPublicFacilityVehiclesAsync(
+        Guid facilityId,
+        DateTime? startDateTime = null,
+        DateTime? endDateTime = null,
+        string? wheelerType = null);
+
+    Task<BookingResponseDto> CreateCustomerRentalBookingAsync(Guid customerUserId, CustomerRentalBookingRequestDto request);
 }

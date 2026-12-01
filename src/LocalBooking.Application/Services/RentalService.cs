@@ -865,4 +865,271 @@ public class RentalService : IRentalService
             null
         );
     }
+
+    public async Task<List<PublicVehicleAvailabilityDto>> GetPublicFacilityVehiclesAsync(
+        Guid facilityId,
+        DateTime? startDateTime = null,
+        DateTime? endDateTime = null,
+        string? wheelerType = null)
+    {
+        var vehicles = await _context.Vehicles
+            .AsNoTracking()
+            .Where(v => v.FacilityId == facilityId && v.IsListedOnline && v.Status != VehicleStatus.INACTIVE)
+            .Include(v => v.VehicleModel)
+            .Include(v => v.RentalPlan)
+            .Include(v => v.Photos)
+            .ToListAsync();
+
+        var start = startDateTime ?? DateTime.UtcNow;
+        var end = endDateTime ?? start.AddDays(1);
+
+        var activeAgreements = await _context.RentalAgreements
+            .AsNoTracking()
+            .Include(a => a.Booking)
+            .Where(a => a.Booking.FacilityId == facilityId &&
+                        a.Booking.BookingStatus != BookingStatusCode.CANCELLED &&
+                        a.Booking.BookingStatus != BookingStatusCode.COMPLETED &&
+                        a.Booking.BookingStatus != BookingStatusCode.RETURNED &&
+                        a.ScheduledPickup < end &&
+                        a.ScheduledReturn > start)
+            .Select(a => a.VehicleId)
+            .ToListAsync();
+
+        var busyVehicleIds = new HashSet<Guid>(activeAgreements);
+        var result = new List<PublicVehicleAvailabilityDto>();
+
+        foreach (var v in vehicles)
+        {
+            bool is2W = v.VehicleModel.Category == VehicleCategory.SCOOTER || v.VehicleModel.Category == VehicleCategory.BIKE;
+            string wType = is2W ? "2W" : "4W";
+
+            if (!string.IsNullOrWhiteSpace(wheelerType) &&
+                !wheelerType.Equals("ALL", StringComparison.OrdinalIgnoreCase) &&
+                !wheelerType.Equals(wType, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            bool isAvail = v.Status == VehicleStatus.AVAILABLE && !busyVehicleIds.Contains(v.VehicleId);
+
+            result.Add(new PublicVehicleAvailabilityDto(
+                v.VehicleId,
+                v.FacilityId,
+                v.VehicleModelId,
+                v.VehicleModel.Make,
+                v.VehicleModel.Model,
+                v.VehicleModel.Category.ToString(),
+                wType,
+                v.VehicleModel.Transmission.ToString(),
+                v.VehicleModel.FuelType.ToString(),
+                v.VehicleModel.Seats,
+                v.VehicleModel.EngineCc,
+                v.RentalPlanId,
+                v.RentalPlan.Name,
+                v.RentalPlan.PricePerDay,
+                v.RentalPlan.PricePerHour,
+                v.RentalPlan.SecurityDepositAmount,
+                v.RentalPlan.FreeKmPerDay,
+                v.RentalPlan.ExtraKmCharge,
+                v.RentalPlan.HelmetIncluded,
+                v.RentalPlan.FuelPolicy.ToString(),
+                v.RegistrationNumber,
+                v.Color,
+                v.Year,
+                v.Status.ToString(),
+                isAvail,
+                v.Photos.OrderBy(p => p.DisplayOrder).Select(p => p.ImageUrl).ToList()
+            ));
+        }
+
+        return result.OrderByDescending(v => v.IsAvailableForDates).ThenBy(v => v.PricePerDay).ToList();
+    }
+
+    public async Task<BookingResponseDto> CreateCustomerRentalBookingAsync(Guid customerUserId, CustomerRentalBookingRequestDto request)
+    {
+        if (request.EndDateTime <= request.StartDateTime)
+            throw new ArgumentException("Return date/time must be after pickup date/time.");
+
+        var customer = await _context.Users.FindAsync(customerUserId);
+        if (customer == null) throw new InvalidOperationException("Customer account not found.");
+
+        var facility = await _context.Facilities.FindAsync(request.FacilityId);
+        if (facility == null) throw new InvalidOperationException("Rental facility not found.");
+
+        var vehicle = await _context.Vehicles
+            .Include(v => v.VehicleModel)
+            .Include(v => v.RentalPlan)
+            .FirstOrDefaultAsync(v => v.VehicleId == request.VehicleId && v.FacilityId == request.FacilityId);
+
+        if (vehicle == null) throw new InvalidOperationException("Selected vehicle not found.");
+        if (vehicle.Status != VehicleStatus.AVAILABLE)
+            throw new InvalidOperationException($"Selected vehicle is currently {vehicle.Status}.");
+
+        bool hasOverlap = await _context.RentalAgreements
+            .Include(a => a.Booking)
+            .AnyAsync(a => a.VehicleId == vehicle.VehicleId &&
+                           a.Booking.BookingStatus != BookingStatusCode.CANCELLED &&
+                           a.Booking.BookingStatus != BookingStatusCode.COMPLETED &&
+                           a.Booking.BookingStatus != BookingStatusCode.RETURNED &&
+                           a.ScheduledPickup < request.EndDateTime &&
+                           a.ScheduledReturn > request.StartDateTime);
+
+        if (hasOverlap)
+            throw new InvalidOperationException("This vehicle is already booked for the selected dates. Please pick another vehicle or date range.");
+
+        Driver? driver = null;
+        if (request.WithDriver)
+        {
+            driver = await _context.Drivers.FirstOrDefaultAsync(d =>
+                d.FacilityId == request.FacilityId && d.Status == DriverStatus.AVAILABLE && d.IsActive);
+        }
+
+        var cleanPhone = (!string.IsNullOrWhiteSpace(request.CustomerPhone) ? request.CustomerPhone : customer.Mobile)
+            .Trim().Replace(" ", "").Replace("-", "");
+
+        var renterProfile = await _context.RenterProfiles
+            .FirstOrDefaultAsync(p => p.UserId == customerUserId || p.Phone == cleanPhone);
+
+        if (renterProfile == null)
+        {
+            renterProfile = new RenterProfile
+            {
+                UserId = customerUserId,
+                FullName = customer.Name,
+                Phone = cleanPhone,
+                Email = customer.Email,
+                LocalStayAddress = request.PickupAddress ?? string.Empty
+            };
+            await _context.RenterProfiles.AddAsync(renterProfile);
+        }
+        else
+        {
+            renterProfile.UserId ??= customerUserId;
+            if (!string.IsNullOrWhiteSpace(request.PickupAddress))
+                renterProfile.LocalStayAddress = request.PickupAddress;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.DrivingLicenceNumber) || !string.IsNullOrWhiteSpace(request.IdProofUrl))
+        {
+            await _context.RenterDocuments.AddAsync(new RenterDocument
+            {
+                RenterProfile = renterProfile,
+                DocumentType = DocumentType.DRIVING_LICENCE,
+                DocumentNumber = request.DrivingLicenceNumber?.Trim() ?? string.Empty,
+                FrontImageUrl = request.IdProofUrl?.Trim() ?? string.Empty,
+                VerificationStatus = VerificationStatus.PENDING
+            });
+        }
+
+        var plan = vehicle.RentalPlan;
+        var duration = request.EndDateTime - request.StartDateTime;
+        var totalHours = duration.TotalHours;
+        var grace = plan.GraceMinutes > 0 ? plan.GraceMinutes : 15;
+        var billableMinutes = Math.Max(0, duration.TotalMinutes - grace);
+        var days = (decimal)Math.Max(1, Math.Ceiling(billableMinutes / (24.0 * 60.0)));
+
+        decimal rentAmount = (plan.PricePerHour.HasValue && totalHours < 24 && totalHours >= plan.MinHours)
+            ? (decimal)Math.Ceiling(totalHours) * plan.PricePerHour.Value
+            : days * plan.PricePerDay;
+
+        decimal driverAmount = (request.WithDriver && driver != null) ? days * driver.ChargePerDay : 0m;
+        decimal deliveryFee = (request.PickupMode == HandoverMode.DELIVERY && facility.OffersDelivery)
+            ? facility.DeliveryFeeFlat
+            : 0m;
+        decimal platformFee = Math.Round(rentAmount * (facility.CommissionRate / 100.0m), 2);
+        decimal totalAmount = rentAmount + driverAmount + deliveryFee + platformFee;
+
+        string bookingNumber = $"RENT-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString().Substring(0, 6).ToUpper()}";
+        string qrToken = $"QR-{bookingNumber}-{Guid.NewGuid().ToString().Substring(0, 8).ToUpper()}";
+
+        var booking = new Booking
+        {
+            BookingNumber = bookingNumber,
+            FacilityId = request.FacilityId,
+            UserId = customerUserId,
+            CreatedByUserId = customerUserId,
+            Source = BookingSource.ONLINE,
+            BookingType = "RENTAL",
+            StartDateTime = request.StartDateTime,
+            EndDateTime = request.EndDateTime,
+            BookingStatus = BookingStatusCode.CONFIRMED,
+            PaymentStatus = PaymentStatusCode.PENDING,
+            BaseAmount = rentAmount + driverAmount + deliveryFee,
+            TaxAmount = 0,
+            PlatformFee = platformFee,
+            DiscountAmount = 0,
+            TotalAmount = totalAmount,
+            QRCodeToken = qrToken,
+            Notes = request.Notes ?? string.Empty
+        };
+
+        bool is2W = vehicle.VehicleModel.Category == VehicleCategory.SCOOTER || vehicle.VehicleModel.Category == VehicleCategory.BIKE;
+
+        var agreement = new RentalAgreement
+        {
+            Booking = booking,
+            VehicleId = vehicle.VehicleId,
+            RenterProfile = renterProfile,
+            WithDriver = request.WithDriver,
+            DriverId = driver?.DriverId,
+            PickupMode = request.PickupMode,
+            PickupAddress = request.PickupAddress ?? string.Empty,
+            DropMode = request.DropMode,
+            DropAddress = request.DropAddress ?? string.Empty,
+            ScheduledPickup = request.StartDateTime,
+            ScheduledReturn = request.EndDateTime,
+            HelmetsGiven = (is2W && plan.HelmetIncluded) ? 2 : 0,
+            RentAmount = rentAmount,
+            DriverAmount = driverAmount,
+            DeliveryAmount = deliveryFee,
+            PlanSnapshotJson = JsonSerializer.Serialize(new
+            {
+                plan.Name,
+                plan.PricePerHour,
+                plan.PricePerDay,
+                plan.FreeKmPerDay,
+                plan.ExtraKmCharge,
+                plan.LateFeePerHour,
+                plan.GraceMinutes,
+                plan.SecurityDepositAmount,
+                plan.FuelPolicy
+            })
+        };
+
+        if (plan.SecurityDepositAmount > 0)
+        {
+            agreement.SecurityDeposit = new SecurityDeposit
+            {
+                Amount = plan.SecurityDepositAmount,
+                CollectedVia = "AT_PICKUP",
+                Status = DepositStatus.PENDING
+            };
+        }
+
+        await _context.Bookings.AddAsync(booking);
+        await _context.RentalAgreements.AddAsync(agreement);
+        await _context.SaveChangesAsync();
+
+        return new BookingResponseDto(
+            booking.BookingId,
+            booking.BookingNumber,
+            facility.FacilityId,
+            facility.Name,
+            facility.Address,
+            booking.BookingType,
+            booking.StartDateTime,
+            booking.EndDateTime,
+            booking.BookingStatus.ToString(),
+            booking.PaymentStatus.ToString(),
+            booking.BaseAmount,
+            booking.TaxAmount,
+            booking.PlatformFee,
+            booking.DiscountAmount,
+            booking.TotalAmount,
+            booking.QRCodeToken,
+            vehicle.RegistrationNumber,
+            $"{vehicle.VehicleModel.Make} {vehicle.VehicleModel.Model}",
+            booking.CreatedDate
+        );
+    }
 }

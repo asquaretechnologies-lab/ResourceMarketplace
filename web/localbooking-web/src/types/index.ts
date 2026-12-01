@@ -65,6 +65,61 @@ export interface Facility {
   deliveryFeeFlat?: number;
   deliveryFeePerKm?: number;
   contactPhone?: string;
+  documentName?: string;
+  documentUrl?: string;
+  commissionRate?: number;
+}
+
+export interface AdminDashboardStats {
+  totalFacilities: number;
+  approvedFacilities: number;
+  pendingFacilities: number;
+  rejectedFacilities: number;
+  totalGrossVolume: number;
+  totalPlatformCommission: number;
+  globalCommissionRate: number;
+  totalUsers: number;
+  customerCount: number;
+  ownerCount: number;
+}
+
+export interface CreateFacilityPayload {
+  facilityType: 'PARKING' | 'SPORTS' | 'RENTAL';
+  name: string;
+  description: string;
+  address: string;
+  district: string;
+  state?: string;
+  postalCode?: string;
+  latitude?: number;
+  longitude?: number;
+  landmark?: string;
+  is24Hours?: boolean;
+  openingTime?: string;
+  closingTime?: string;
+  photoUrl?: string;
+  parkingAreas?: { vehicleTypeId: number; totalCapacity: number; pricePerHour: number }[];
+  sportsResourceName?: string;
+  sportsTypeId?: number;
+  sportsPricePerHour?: number;
+  rentalCategory?: 'TWO_WHEELER' | 'FOUR_WHEELER' | 'BOTH';
+  rentalPlans?: {
+    name: string;
+    pricePerDay: number;
+    pricePerHour?: number;
+    securityDepositAmount: number;
+    freeKmPerDay?: number;
+    extraKmCharge: number;
+    helmetIncluded: boolean;
+    fuelPolicy: string;
+  }[];
+  contactPhone?: string;
+  upiVpa?: string;
+  offersDriver?: boolean;
+  offersDelivery?: boolean;
+  deliveryFeeFlat?: number;
+  documentName?: string;
+  documentUrl?: string;
 }
 
 export interface Booking {
@@ -153,6 +208,85 @@ export interface Vehicle {
   permitExpiry?: string;
   isListedOnline: boolean;
   photos: string[];
+}
+
+export interface PublicRentalVehicle {
+  vehicleId: string;
+  facilityId: string;
+  vehicleModelId: number;
+  make: string;
+  model: string;
+  category: string;
+  wheelerType: '2W' | '4W';
+  transmission: string;
+  fuelType: string;
+  seats: number;
+  engineCc?: number;
+  rentalPlanId: string;
+  rentalPlanName: string;
+  pricePerDay: number;
+  pricePerHour?: number;
+  securityDepositAmount: number;
+  freeKmPerDay?: number;
+  extraKmCharge: number;
+  helmetIncluded: boolean;
+  fuelPolicy: string;
+  registrationNumber: string;
+  color: string;
+  year?: number;
+  status: string;
+  isAvailableForDates: boolean;
+  photos: string[];
+}
+
+export interface CustomerRentalBookingPayload {
+  facilityId: string;
+  vehicleId: string;
+  startDateTime: string;
+  endDateTime: string;
+  withDriver?: boolean;
+  pickupMode?: number; // 0 = AT_SHOP, 1 = DELIVERY
+  pickupAddress?: string;
+  dropMode?: number;
+  dropAddress?: string;
+  drivingLicenceNumber?: string;
+  idProofUrl?: string;
+  customerPhone?: string;
+  notes?: string;
+}
+
+export interface FacilityReview {
+  reviewId: string;
+  bookingId: string;
+  facilityId: string;
+  reviewerName: string;
+  rating: number;
+  cleanlinessRating?: number;
+  securityRating?: number;
+  serviceRating?: number;
+  accessibilityRating?: number;
+  comment: string;
+  createdDate: string;
+}
+
+export interface UpiPaymentIntent {
+  bookingId: string;
+  bookingNumber: string;
+  amount: number;
+  currency: string;
+  upiVpa: string;
+  payeeName: string;
+  upiUri: string;
+  paymentStatus: string;
+}
+
+export interface AppNotification {
+  notificationId: string;
+  title: string;
+  message: string;
+  type: string;
+  isRead: boolean;
+  sentDate: string;
 }
 
 export interface Driver {

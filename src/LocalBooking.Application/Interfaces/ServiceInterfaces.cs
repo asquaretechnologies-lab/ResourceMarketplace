@@ -15,6 +15,12 @@ public interface IFacilityService
 {
     Task<List<FacilityDto>> SearchFacilitiesAsync(FacilitySearchQueryDto query);
     Task<FacilityDto?> GetFacilityByIdAsync(Guid facilityId, DateTime? startDateTime = null, DateTime? endDateTime = null);
+    Task<FacilityDto> CreateFacilityAsync(Guid ownerId, CreateFacilityRequestDto request);
+    Task<List<FacilityDto>> GetOwnerFacilitiesAsync(Guid ownerId);
+    Task<List<FacilityDto>> GetAllFacilitiesForAdminAsync();
+    Task<FacilityDto?> UpdateFacilityApprovalAsync(Guid facilityId, string status, string? remarks = null);
+    Task<decimal> UpdateGlobalCommissionRateAsync(decimal commissionRate);
+    Task<AdminDashboardStatsDto> GetAdminStatsAsync();
 }
 
 public interface IAvailabilityService

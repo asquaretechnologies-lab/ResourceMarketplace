@@ -1,0 +1,19 @@
+{
+  "name": "localbooking-mobile-monorepo",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "customer-app",
+    "owner-app"
+  ],
+  "scripts": {
+    "customer": "npm --workspace=customer-app run start",
+    "customer:android": "npm --workspace=customer-app run android",
+    "customer:ios": "npm --workspace=customer-app run ios",
+    "owner": "npm --workspace=owner-app run start",
+    "owner:android": "npm --workspace=owner-app run android",
+    "owner:ios": "npm --workspace=owner-app run ios",
+    "typecheck": "npm --workspace=@localbooking/shared run typecheck && npm --workspace=customer-app run typecheck && npm --workspace=owner-app run typecheck"
+  }
+}
+

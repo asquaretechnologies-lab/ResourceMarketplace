@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Play&Park Customer",
+    "slug": "playandpark-customer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "playandpark",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090d16",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.localbooking.customer"
+    },
+    "android": {
+      "package": "com.localbooking.customer",
+      "adaptiveIcon": {
+        "backgroundColor": "#090d16"
+      }
+    },
+    "extra": {
+      "apiUrl": "https://localbooking-api.onrender.com/api"
+    }
+  }
+}
+

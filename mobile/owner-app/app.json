@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Play&Park Owner",
+    "slug": "playandpark-owner",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "playandpark-owner",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090d16",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.localbooking.owner",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Camera access is required to scan customer QR booking passes at entrance and exit."
+      }
+    },
+    "android": {
+      "package": "com.localbooking.owner",
+      "permissions": ["android.permission.CAMERA"],
+      "adaptiveIcon": {
+        "backgroundColor": "#090d16"
+      }
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Play&Park Owner to scan customer QR booking passes."
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "https://localbooking-api.onrender.com/api"
+    }
+  }
+}
+

@@ -193,10 +193,19 @@ public class OwnerRentalsController : ControllerBase
         if (!await CanAccessBookingFacilityAsync(bookingId))
             return StatusCode(403, new { success = false, message = "You do not have permission to hand over this booking." });
 
-        var staffId = GetUserId();
-        bool ok = await _rentalService.ProcessPickupAsync(staffId, bookingId, request);
-        if (!ok) return BadRequest(new { success = false, message = "Unable to process pickup handover." });
-        return Ok(new { success = true, message = "Vehicle handover recorded. Status changed to ON_RENT." });
+        try
+        {
+            var staffId = GetUserId();
+            bool ok = await _rentalService.ProcessPickupAsync(staffId, bookingId, request);
+            if (!ok) return BadRequest(new { success = false, message = "Unable to process pickup handover." });
+            return Ok(new { success = true, message = "Vehicle handover recorded. Status changed to ON_RENT." });
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+            Console.WriteLine($"[PICKUP ERROR] {detail}");
+            return BadRequest(new { success = false, message = detail });
+        }
     }
 
     [HttpPost("bookings/{bookingId:guid}/return")]
@@ -214,7 +223,9 @@ public class OwnerRentalsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return BadRequest(new { success = false, message = ex.Message });
+            var detail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+            Console.WriteLine($"[RETURN ERROR] {detail}");
+            return BadRequest(new { success = false, message = detail });
         }
     }
 
@@ -225,10 +236,19 @@ public class OwnerRentalsController : ControllerBase
         if (!await CanAccessBookingFacilityAsync(bookingId))
             return StatusCode(403, new { success = false, message = "You do not have permission to settle this rental." });
 
-        var staffId = GetUserId();
-        bool ok = await _rentalService.SettleRentalAsync(staffId, bookingId, request);
-        if (!ok) return BadRequest(new { success = false, message = "Unable to complete settlement." });
-        return Ok(new { success = true, message = "Rental settled and security deposit refunded/closed successfully." });
+        try
+        {
+            var staffId = GetUserId();
+            bool ok = await _rentalService.SettleRentalAsync(staffId, bookingId, request);
+            if (!ok) return BadRequest(new { success = false, message = "Unable to complete settlement." });
+            return Ok(new { success = true, message = "Rental settled and security deposit refunded/closed successfully." });
+        }
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+            Console.WriteLine($"[SETTLE ERROR] {detail}");
+            return BadRequest(new { success = false, message = detail });
+        }
     }
 
     [HttpGet("reports/daily")]

@@ -623,7 +623,7 @@ public class RentalService : IRentalService
             agreement.Driver.Status = DriverStatus.ON_DUTY;
         }
 
-        // Add Inspection record
+        // Add Inspection record explicitly to DbSet so EF Core tracks it as Added (not Modified)
         var inspection = new VehicleInspection
         {
             RentalAgreementId = agreement.RentalAgreementId,
@@ -635,7 +635,8 @@ public class RentalService : IRentalService
             InspectedByUserId = staffUserId,
             InspectedAt = DateTime.UtcNow
         };
-        agreement.Inspections.Add(inspection);
+        await _context.VehicleInspections.AddAsync(inspection);
+        booking.UpdatedDate = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
         return true;
@@ -722,7 +723,8 @@ public class RentalService : IRentalService
             InspectedByUserId = staffUserId,
             InspectedAt = now
         };
-        agreement.Inspections.Add(inspection);
+        await _context.VehicleInspections.AddAsync(inspection);
+        booking.UpdatedDate = now;
 
         await _context.SaveChangesAsync();
 
@@ -758,21 +760,21 @@ public class RentalService : IRentalService
 
         var agreement = booking.RentalAgreement;
 
-        // Add charges
+        // Add charges explicitly to DbSet so EF Core tracks them as Added (not Modified)
         if (request.ExtraKmCharge > 0)
-            agreement.Charges.Add(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.EXTRA_KM, Description = "Extra Kilometers Run", Amount = request.ExtraKmCharge });
+            await _context.RentalCharges.AddAsync(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.EXTRA_KM, Description = "Extra Kilometers Run", Amount = request.ExtraKmCharge });
 
         if (request.LateFeeCharge > 0)
-            agreement.Charges.Add(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.LATE_RETURN, Description = "Late Return Penalty", Amount = request.LateFeeCharge });
+            await _context.RentalCharges.AddAsync(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.LATE_RETURN, Description = "Late Return Penalty", Amount = request.LateFeeCharge });
 
         if (request.FuelCharge > 0)
-            agreement.Charges.Add(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.FUEL, Description = "Fuel Level Deficit", Amount = request.FuelCharge });
+            await _context.RentalCharges.AddAsync(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.FUEL, Description = "Fuel Level Deficit", Amount = request.FuelCharge });
 
         if (request.DamageCharge > 0)
-            agreement.Charges.Add(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.DAMAGE, Description = "Minor Damage Deduction", Amount = request.DamageCharge });
+            await _context.RentalCharges.AddAsync(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.DAMAGE, Description = "Minor Damage Deduction", Amount = request.DamageCharge });
 
         if (request.OtherCharges > 0)
-            agreement.Charges.Add(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.OTHER, Description = request.OtherChargesNotes ?? "Incidental Charges", Amount = request.OtherCharges });
+            await _context.RentalCharges.AddAsync(new RentalCharge { RentalAgreementId = agreement.RentalAgreementId, Type = RentalChargeType.OTHER, Description = request.OtherChargesNotes ?? "Incidental Charges", Amount = request.OtherCharges });
 
         // Update Security Deposit settlement
         if (agreement.SecurityDeposit != null)

@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using LocalBooking.Domain.Entities;
 using LocalBooking.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace LocalBooking.Infrastructure.Data;
 
@@ -12,7 +15,37 @@ public static class DatabaseSeeder
 {
     public static async Task SeedAsync(LocalBookingDbContext context)
     {
-        await context.Database.EnsureCreatedAsync();
+        if (context.Database.IsRelational())
+        {
+            // On Supabase PostgreSQL, EnsureCreatedAsync() checks ALL non-system schemas
+            // (including auth, storage, realtime) and skips table creation even when 'public' is empty.
+            // Check specifically for 'public.users' and invoke CreateTablesAsync() when missing.
+            var conn = context.Database.GetDbConnection();
+            bool wasClosed = conn.State != ConnectionState.Open;
+            if (wasClosed) await conn.OpenAsync();
+            bool usersTableExists;
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users');";
+                var result = await cmd.ExecuteScalarAsync();
+                usersTableExists = result is bool b && b;
+            }
+            finally
+            {
+                if (wasClosed) await conn.CloseAsync();
+            }
+
+            if (!usersTableExists)
+            {
+                var creator = context.Database.GetService<IRelationalDatabaseCreator>();
+                await creator.CreateTablesAsync();
+            }
+        }
+        else
+        {
+            await context.Database.EnsureCreatedAsync();
+        }
 
         if (await context.Users.AnyAsync())
         {

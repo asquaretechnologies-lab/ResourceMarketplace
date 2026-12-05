@@ -23,8 +23,17 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 // Configure Database (PostgreSQL with automatic InMemory fallback for local testing)
-var pgConnString = builder.Configuration.GetConnectionString("DefaultConnection") 
-    ?? "Host=localhost;Database=LocalBookingDb;Username=postgres;Password=postgres";
+var rawPgConnString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(rawPgConnString))
+{
+    rawPgConnString = Environment.GetEnvironmentVariable("DATABASE_URL");
+}
+if (string.IsNullOrWhiteSpace(rawPgConnString))
+{
+    rawPgConnString = "Host=localhost;Database=LocalBookingDb;Username=postgres;Password=postgres";
+}
+
+var pgConnString = NormalizePostgresConnectionString(rawPgConnString);
 
 bool usePostgres = false;
 string? pgConnectionError = null;
@@ -188,3 +197,137 @@ app.MapGet("/api/health", async (LocalBookingDbContext db) =>
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5168";
 app.Run($"http://0.0.0.0:{port}");
+
+static string NormalizePostgresConnectionString(string raw)
+{
+    var trimmed = raw.Trim();
+
+    // Strip accidental surrounding quotes from dashboard env-var copy/paste
+    if ((trimmed.StartsWith('"') && trimmed.EndsWith('"')) ||
+        (trimmed.StartsWith('\'') && trimmed.EndsWith('\'')))
+    {
+        trimmed = trimmed[1..^1].Trim();
+    }
+
+    // NpgsqlConnection does not natively accept postgres:// or postgresql:// URIs.
+    // Parse them safely (including passwords with unencoded '@' or '#') into an Npgsql key-value string.
+    string? withoutScheme = null;
+    if (trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        withoutScheme = trimmed["postgresql://".Length..];
+    else if (trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+        withoutScheme = trimmed["postgres://".Length..];
+
+    if (withoutScheme == null)
+    {
+        return trimmed;
+    }
+
+    var csb = new Npgsql.NpgsqlConnectionStringBuilder();
+
+    // Split userinfo@host[:port][/database][?query] on the LAST '@' so passwords containing '@' still work
+    var atIndex = withoutScheme.LastIndexOf('@');
+    string hostAndPath;
+    if (atIndex >= 0)
+    {
+        var userInfo = withoutScheme[..atIndex];
+        hostAndPath = withoutScheme[(atIndex + 1)..];
+
+        var colonIndex = userInfo.IndexOf(':');
+        if (colonIndex >= 0)
+        {
+            csb.Username = SafeUnescape(userInfo[..colonIndex]);
+            csb.Password = SafeUnescape(userInfo[(colonIndex + 1)..]);
+        }
+        else
+        {
+            csb.Username = SafeUnescape(userInfo);
+        }
+    }
+    else
+    {
+        hostAndPath = withoutScheme;
+    }
+
+    string? queryPart = null;
+    var queryIndex = hostAndPath.IndexOf('?');
+    if (queryIndex >= 0)
+    {
+        queryPart = hostAndPath[(queryIndex + 1)..];
+        hostAndPath = hostAndPath[..queryIndex];
+    }
+
+    var slashIndex = hostAndPath.IndexOf('/');
+    string hostPort;
+    if (slashIndex >= 0)
+    {
+        hostPort = hostAndPath[..slashIndex];
+        var dbName = hostAndPath[(slashIndex + 1)..].Trim();
+        csb.Database = string.IsNullOrEmpty(dbName) ? "postgres" : SafeUnescape(dbName);
+    }
+    else
+    {
+        hostPort = hostAndPath;
+        csb.Database = "postgres";
+    }
+
+    // Parse host and optional port (supporting IPv6 [host]:port)
+    if (hostPort.StartsWith('['))
+    {
+        var closeBracket = hostPort.IndexOf(']');
+        if (closeBracket > 0)
+        {
+            csb.Host = hostPort[1..closeBracket];
+            if (closeBracket + 2 <= hostPort.Length && hostPort[closeBracket + 1] == ':' &&
+                int.TryParse(hostPort[(closeBracket + 2)..], out var ipv6Port))
+            {
+                csb.Port = ipv6Port;
+            }
+        }
+    }
+    else
+    {
+        var portColon = hostPort.LastIndexOf(':');
+        if (portColon > 0 && int.TryParse(hostPort[(portColon + 1)..], out var parsedPort))
+        {
+            csb.Host = hostPort[..portColon];
+            csb.Port = parsedPort;
+        }
+        else
+        {
+            csb.Host = hostPort;
+            csb.Port = 5432;
+        }
+    }
+
+    // Default to SSL Require for cloud Postgres providers like Supabase/Render unless overridden
+    csb.SslMode = Npgsql.SslMode.Require;
+
+    if (!string.IsNullOrWhiteSpace(queryPart))
+    {
+        foreach (var pair in queryPart.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            var key = SafeUnescape(kv[0]).Trim().ToLowerInvariant();
+            var value = kv.Length > 1 ? SafeUnescape(kv[1]).Trim() : string.Empty;
+
+            if (key == "sslmode" && Enum.TryParse<Npgsql.SslMode>(value, ignoreCase: true, out var sslMode))
+            {
+                csb.SslMode = sslMode;
+            }
+        }
+    }
+
+    return csb.ConnectionString;
+}
+
+static string SafeUnescape(string value)
+{
+    try
+    {
+        return Uri.UnescapeDataString(value);
+    }
+    catch
+    {
+        return value;
+    }
+}

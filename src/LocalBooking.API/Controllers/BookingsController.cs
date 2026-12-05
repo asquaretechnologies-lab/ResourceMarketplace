@@ -75,30 +75,39 @@ public class BookingsController : ControllerBase
     [Authorize(Roles = "OWNER,STAFF,ADMIN")]
     public async Task<IActionResult> CheckInOrOut([FromBody] CheckInRequestDto request)
     {
-        Guid staffUserId = GetUserIdFromClaims();
-
-        if (!User.IsInRole("ADMIN"))
+        try
         {
-            var bookingOwnerId = await _dbContext.Bookings
-                .AsNoTracking()
-                .Include(b => b.Facility)
-                .Where(b => b.QRCodeToken == request.QRCodeTokenOrBookingNumber ||
-                            b.BookingNumber == request.QRCodeTokenOrBookingNumber)
-                .Select(b => (Guid?)b.Facility.OwnerId)
-                .FirstOrDefaultAsync();
+            Guid staffUserId = GetUserIdFromClaims();
 
-            if (bookingOwnerId.HasValue && bookingOwnerId.Value != staffUserId)
+            if (!User.IsInRole("ADMIN"))
             {
-                return StatusCode(403, new { success = false, message = "You can only check in bookings for your own facilities." });
-            }
-        }
+                var bookingOwnerId = await _dbContext.Bookings
+                    .AsNoTracking()
+                    .Include(b => b.Facility)
+                    .Where(b => b.QRCodeToken == request.QRCodeTokenOrBookingNumber ||
+                                b.BookingNumber == request.QRCodeTokenOrBookingNumber)
+                    .Select(b => (Guid?)b.Facility.OwnerId)
+                    .FirstOrDefaultAsync();
 
-        var response = await _bookingService.ProcessCheckInOrOutAsync(staffUserId, request);
-        if (!response.Success)
-        {
-            return BadRequest(new { success = false, message = response.Message, data = response });
+                if (bookingOwnerId.HasValue && bookingOwnerId.Value != staffUserId)
+                {
+                    return StatusCode(403, new { success = false, message = "You can only check in bookings for your own facilities." });
+                }
+            }
+
+            var response = await _bookingService.ProcessCheckInOrOutAsync(staffUserId, request);
+            if (!response.Success)
+            {
+                return BadRequest(new { success = false, message = response.Message, data = response });
+            }
+            return Ok(new { success = true, message = response.Message, data = response });
         }
-        return Ok(new { success = true, message = response.Message, data = response });
+        catch (Exception ex)
+        {
+            var detail = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+            Console.WriteLine($"[CHECK-IN ERROR] {detail}");
+            return BadRequest(new { success = false, message = detail });
+        }
     }
 
     [HttpPost("{id:guid}/cancel")]

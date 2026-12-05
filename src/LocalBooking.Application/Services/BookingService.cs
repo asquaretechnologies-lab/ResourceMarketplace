@@ -238,17 +238,19 @@ public class BookingService : IBookingService
             return new CheckInResponseDto(false, "Booking not found with provided QR token or Booking number.", null, "INVALID");
         }
 
-        if (booking.CheckInRecord == null)
-        {
-            booking.CheckInRecord = new BookingCheckIn
-            {
-                CheckInId = Guid.NewGuid(),
-                BookingId = booking.BookingId
-            };
-        }
-
         if (booking.BookingStatus == BookingStatusCode.CONFIRMED)
         {
+            if (booking.CheckInRecord == null)
+            {
+                var checkIn = new BookingCheckIn
+                {
+                    CheckInId = Guid.NewGuid(),
+                    BookingId = booking.BookingId
+                };
+                booking.CheckInRecord = checkIn;
+                await _dbContext.BookingCheckIns.AddAsync(checkIn);
+            }
+
             // Perform Check-in
             booking.BookingStatus = BookingStatusCode.CHECKED_IN;
             booking.CheckInRecord.CheckedInTime = DateTime.UtcNow;
@@ -263,6 +265,17 @@ public class BookingService : IBookingService
         }
         else if (booking.BookingStatus == BookingStatusCode.CHECKED_IN)
         {
+            if (booking.CheckInRecord == null)
+            {
+                var checkIn = new BookingCheckIn
+                {
+                    CheckInId = Guid.NewGuid(),
+                    BookingId = booking.BookingId
+                };
+                booking.CheckInRecord = checkIn;
+                await _dbContext.BookingCheckIns.AddAsync(checkIn);
+            }
+
             // Perform Check-out
             booking.BookingStatus = BookingStatusCode.COMPLETED;
             booking.CheckInRecord.CheckedOutTime = DateTime.UtcNow;

@@ -16,6 +16,19 @@ public static class DatabaseSeeder
 
         if (await context.Users.AnyAsync())
         {
+            // Repair legacy placeholder password hashes from older seed.sql runs
+            var brokenUsers = await context.Users
+                .Where(u => u.PasswordHash.Length < 59 || u.PasswordHash == "$2a$11$N.0.2p2a/V2e9L2h1C0T.O3.8V8a8i8k8m8o8q8s8u8w8y8z8")
+                .ToListAsync();
+            if (brokenUsers.Any())
+            {
+                string fixedHash = BCrypt.Net.BCrypt.HashPassword("Password123!");
+                foreach (var u in brokenUsers)
+                {
+                    u.PasswordHash = fixedHash;
+                }
+                await context.SaveChangesAsync();
+            }
             return; // DB has been seeded already
         }
 
@@ -423,7 +436,7 @@ public static class DatabaseSeeder
         // 15. Rental Plans
         var planScooter = new RentalPlan
         {
-            RentalPlanId = Guid.Parse("p1111111-1111-1111-1111-111111111111"),
+            RentalPlanId = Guid.Parse("a1111111-1111-1111-1111-111111111111"),
             FacilityId = fortKochiRentals.FacilityId,
             Name = "Daily Scooter Standard",
             PricePerHour = 70.0m,
@@ -442,7 +455,7 @@ public static class DatabaseSeeder
 
         var planBullet = new RentalPlan
         {
-            RentalPlanId = Guid.Parse("p2222222-2222-2222-2222-222222222222"),
+            RentalPlanId = Guid.Parse("a2222222-2222-2222-2222-222222222222"),
             FacilityId = fortKochiRentals.FacilityId,
             Name = "Royal Enfield Cruiser",
             PricePerHour = 130.0m,
@@ -461,7 +474,7 @@ public static class DatabaseSeeder
 
         var planHimalayan = new RentalPlan
         {
-            RentalPlanId = Guid.Parse("p3333333-3333-3333-3333-333333333333"),
+            RentalPlanId = Guid.Parse("a3333333-3333-3333-3333-333333333333"),
             FacilityId = fortKochiRentals.FacilityId,
             Name = "RE Himalayan Touring",
             PricePerHour = 180.0m,
@@ -480,7 +493,7 @@ public static class DatabaseSeeder
 
         var planSwift = new RentalPlan
         {
-            RentalPlanId = Guid.Parse("p4444444-4444-4444-4444-444444444444"),
+            RentalPlanId = Guid.Parse("a4444444-4444-4444-4444-444444444444"),
             FacilityId = fortKochiRentals.FacilityId,
             Name = "Car Hatchback Standard (Swift)",
             PricePerHour = null,
@@ -499,7 +512,7 @@ public static class DatabaseSeeder
 
         var planThar = new RentalPlan
         {
-            RentalPlanId = Guid.Parse("p5555555-5555-5555-5555-555555555555"),
+            RentalPlanId = Guid.Parse("a5555555-5555-5555-5555-555555555555"),
             FacilityId = fortKochiRentals.FacilityId,
             Name = "Thar 4x4 Off-Road Adventure",
             PricePerHour = null,

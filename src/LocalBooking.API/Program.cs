@@ -27,15 +27,18 @@ var pgConnString = builder.Configuration.GetConnectionString("DefaultConnection"
     ?? "Host=localhost;Database=LocalBookingDb;Username=postgres;Password=postgres";
 
 bool usePostgres = false;
+string? pgConnectionError = null;
 try
 {
     using var testConn = new Npgsql.NpgsqlConnection(pgConnString);
     testConn.Open();
     usePostgres = true;
 }
-catch
+catch (Exception ex)
 {
     usePostgres = false;
+    pgConnectionError = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+    Console.WriteLine($"[DB WARNING] PostgreSQL connection failed: {pgConnectionError}");
 }
 
 if (usePostgres)
@@ -127,6 +130,7 @@ app.UseAuthorization();
 app.MapControllers();
 
 // Auto-seed Database on Startup
+string seedStatus = "ok";
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<LocalBookingDbContext>();
@@ -137,9 +141,50 @@ using (var scope = app.Services.CreateScope())
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[DB SEED ERROR] {ex.Message}");
+        seedStatus = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message;
+        Console.WriteLine($"[DB SEED ERROR] {seedStatus}");
     }
 }
+
+// Health check endpoint to verify active DB provider (PostgreSQL vs InMemory) and table counts
+app.MapGet("/api/health", async (LocalBookingDbContext db) =>
+{
+    try
+    {
+        var usersCount = await db.Users.CountAsync();
+        var facilitiesCount = await db.Facilities.CountAsync();
+        var rentalPlansCount = await db.RentalPlans.CountAsync();
+        var vehiclesCount = await db.Vehicles.CountAsync();
+
+        return Results.Ok(new
+        {
+            status = "ok",
+            databaseProvider = usePostgres ? "PostgreSQL" : "InMemory",
+            connectionError = pgConnectionError,
+            seedStatus,
+            counts = new
+            {
+                users = usersCount,
+                facilities = facilitiesCount,
+                rentalPlans = rentalPlansCount,
+                vehicles = vehiclesCount
+            },
+            timestampUtc = DateTime.UtcNow
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new
+        {
+            status = "degraded",
+            databaseProvider = usePostgres ? "PostgreSQL" : "InMemory",
+            connectionError = pgConnectionError,
+            seedStatus,
+            queryError = ex.InnerException != null ? $"{ex.Message} ({ex.InnerException.Message})" : ex.Message,
+            timestampUtc = DateTime.UtcNow
+        }, statusCode: 500);
+    }
+});
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5168";
 app.Run($"http://0.0.0.0:{port}");
